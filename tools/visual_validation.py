@@ -26,7 +26,14 @@ from check_presentation_capture import png_pixels
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CATALOG = ROOT / "visual_validation_catalog.json"
 OUTPUT = ROOT / "work/visual-validation"
-RUNNER = ROOT / "external/ps2-native-recomp/build/native-wildarms5/ps2run.exe"
+RUNNER_DIR = ROOT / "external/ps2-native-recomp/build/native-wildarms5"
+DEFAULT_RUNNER = RUNNER_DIR / "ps2run.exe"
+STAGED_RUNNER = RUNNER_DIR / "ps2run-next.exe"
+RUNNER = Path(os.environ["WA5_VISUAL_RUNNER"]) if os.environ.get("WA5_VISUAL_RUNNER") else (
+    STAGED_RUNNER if STAGED_RUNNER.is_file() and (
+        not DEFAULT_RUNNER.is_file() or STAGED_RUNNER.stat().st_mtime > DEFAULT_RUNNER.stat().st_mtime
+    ) else DEFAULT_RUNNER
+)
 ELF = ROOT / "external/ps2-native-recomp/games/wildarms5/disc/SLUS_216.15"
 DISC = Path(r"D:\Emulation\PS2\Wild Arms V\WildArmsV.iso")
 EVIDENCE_ROOT = Path(os.environ.get("WA5_VISUAL_CAPTURE_ROOT", str(DISC.parent / "visual-validation-evidence")))
@@ -219,6 +226,7 @@ def verify_independent_gs(item: dict, exact_manifest: Path, folder: Path, plan: 
                    "-Width", str(width), "-Height", str(height), "-Aspect", item["aspect"],
                    "-ConsecutiveFrames", "6", "-Scale", str(exact["gs_scale"]),
                    "-OutputDirectory", str(EVIDENCE_ROOT),
+                   "-RunnerPath", str(RUNNER),
                    "-InputPlan", str(plan)]
         log = folder / f"gs-anchor-{number}.log"
         print(f"Checking independent GS anchor {number}/3 near game frame {frame}", flush=True)
@@ -264,6 +272,7 @@ def run_scenario(item: dict) -> int:
                "-Width", str(width), "-Height", str(height), "-Aspect", item["aspect"],
                "-ConsecutiveFrames", str(item["presentations"]), "-SceneProbe", "-PairReference",
                "-OutputDirectory", str(EVIDENCE_ROOT),
+               "-RunnerPath", str(RUNNER),
                "-InputPlan", str(plan)]
     summary["capture_command"] = command
     print(f"Capturing {name}: {item['presentations']} paired presentations", flush=True)

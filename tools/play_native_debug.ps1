@@ -25,7 +25,16 @@ if ($WindowWidth -ne 0 -and ($WindowWidth -lt 320 -or $WindowHeight -lt 240)) {
 }
 $project = Split-Path -Parent $PSScriptRoot
 $checkout = Join-Path $project 'external\ps2-native-recomp'
-$runner = Join-Path $checkout 'build\native-wildarms5\ps2run.exe'
+$runnerDirectory = Join-Path $checkout 'build\native-wildarms5'
+$runner = Join-Path $runnerDirectory 'ps2run.exe'
+# A running Windows executable cannot be relinked. Prefer a verified newer
+# build staged beside it until the normal build can replace ps2run.exe.
+$stagedRunner = Join-Path $runnerDirectory 'ps2run-next.exe'
+if ((Test-Path -LiteralPath $stagedRunner -PathType Leaf) -and
+    (!(Test-Path -LiteralPath $runner -PathType Leaf) -or
+     (Get-Item -LiteralPath $stagedRunner).LastWriteTimeUtc -gt (Get-Item -LiteralPath $runner).LastWriteTimeUtc)) {
+    $runner = $stagedRunner
+}
 $elf = Join-Path $checkout 'games\wildarms5\disc\SLUS_216.15'
 $iso = 'D:\Emulation\PS2\Wild Arms V\WildArmsV.iso'
 $gameDir = Join-Path $checkout 'games\wildarms5'

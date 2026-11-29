@@ -24,7 +24,14 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parents[1]
 GAME = ROOT / "external/ps2-native-recomp/games/wildarms5"
-RUNNER = ROOT / "external/ps2-native-recomp/build/native-wildarms5/ps2run.exe"
+RUNNER_DIR = ROOT / "external/ps2-native-recomp/build/native-wildarms5"
+DEFAULT_RUNNER = RUNNER_DIR / "ps2run.exe"
+STAGED_RUNNER = RUNNER_DIR / "ps2run-next.exe"
+RUNNER = Path(os.environ["WA5_VISUAL_RUNNER"]) if os.environ.get("WA5_VISUAL_RUNNER") else (
+    STAGED_RUNNER if STAGED_RUNNER.is_file() and (
+        not DEFAULT_RUNNER.is_file() or STAGED_RUNNER.stat().st_mtime > DEFAULT_RUNNER.stat().st_mtime
+    ) else DEFAULT_RUNNER
+)
 ELF = GAME / "disc/SLUS_216.15"
 DISC = Path(r"D:\Emulation\PS2\Wild Arms V\WildArmsV.iso")
 STATES = ROOT / "work/native-play"

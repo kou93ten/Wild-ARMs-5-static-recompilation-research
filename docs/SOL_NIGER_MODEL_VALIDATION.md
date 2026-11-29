@@ -1,0 +1,9 @@
+# Sol Niger model: Exact versus GS
+
+The live Analyze screen was captured with `PrintWindow`, then its F9 diagnostic state was replayed without controlling the user's desktop. The state is referenced by `battle-sol-niger-analyze` in `visual_validation_catalog.json`; the state, card, screenshots, and game archive remain local ignored files.
+
+The model is drawn in two passes. Texture base `0x3A40` supplies the opaque body. Texture base `0x3B40` supplies a second material pass. The second pass uses GS `ALPHA=0x4000000058`, whose RGB equation is `(source - 0) * destination alpha + destination`. Exact previously selected its ordinary transparency pipeline for this pass because its alpha test keeps RGB and alpha. This made the body and spikes much darker than GS. Exact now selects the existing additive RGB pipeline for `0x58` regardless of that alpha-test mode.
+
+The 300-presentation, five-second rotating-camera replay passes the paired Exact/GS checker: 300 ready Exact frames, zero GS fallbacks, and no static-GS mismatch. In the 1280×720 model region `(500,175)-(780,525)`, sampled every five game frames, mean absolute RGB error fell from **23.11** to **11.82** (49%); all 58 sampled frames improved. The catalog's model-region threshold of 16 catches the old renderer (25.31 at the first ready frame) and accepts the corrected renderer. Differences remain at antialiased edges and in the higher-resolution ground rendering.
+
+Run `python tools/visual_validation.py run battle-sol-niger-analyze` to repeat the paired capture, checker, and three independent GS anchor replays. The launcher selects a newer `ps2run-next.exe` if Windows has the usual `ps2run.exe` locked by a running game; a later normal build can replace the primary executable. The currently running process still uses the binary it started with.

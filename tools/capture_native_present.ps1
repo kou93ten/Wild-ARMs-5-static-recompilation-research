@@ -15,6 +15,7 @@ param(
     [string]$OutputDirectory = 'work/native-present',
     [long]$SaveStateAt = 0,
     [string]$NativeReplay = '',
+    [string]$RunnerPath = '',
     [switch]$SceneProbe,
     [ValidateSet(0, 1, 2, 3)][int]$SceneGridScale = 0,
     [switch]$PairReference,
@@ -41,7 +42,7 @@ $useAutoScale = $SceneProbe -and -not $PSBoundParameters.ContainsKey('Scale')
 
 $project = Split-Path -Parent $PSScriptRoot
 $checkout = Join-Path $project 'external\ps2-native-recomp'
-$runner = Join-Path $checkout 'build\native-wildarms5\ps2run.exe'
+$runner = if ($RunnerPath) { (Resolve-Path -LiteralPath $RunnerPath).Path } else { Join-Path $checkout 'build\native-wildarms5\ps2run.exe' }
 $elf = Join-Path $checkout 'games\wildarms5\disc\SLUS_216.15'
 $game = Join-Path $checkout 'games\wildarms5'
 $iso = 'D:\Emulation\PS2\Wild Arms V\WildArmsV.iso'
