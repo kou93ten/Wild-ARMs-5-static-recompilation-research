@@ -11,6 +11,7 @@ Exact/GS presentations at the current 60 FPS target.
 | Early F9 field and menus | Area 04 forest and dialogue, status and equipment screens, early battle effects | Static and moving Exact/GS sequences; explicit GS-only status menu expectation |
 | Celestial Peak pause menu | Six illustrated tiles, including the selected tile with a formerly visible dark vertical edge | 300-frame paired replay plus a numeric edge-contrast check that rejects the original seam |
 | Celestial Peak Status detail | Selected Status label, Dean and Original Commands text, translucent panel with a rotating model behind it | 1920×1080 five-second paired replay; glyph-seam contrast and native-panel checks; matched 4K captures of the model behind the shade |
+| Celestial Peak sky dialogue | Dean's dialogue against a bright blue sky, with no save point visible | Five-second Exact/GS replay; requires high-resolution sky inside the former rectangular patch while preserving the dialogue panel |
 | Capo Bronco equipment and Black Box items | Other character, item, stat, and controller-label layouts using the menu glyph texture ring | Separate 1920×1080 five-second paired replays; comparison against their earlier builds |
 | Black Box Area 01 | Late-game save point, new room art, level-100 save with all Ex.Keys and extensive badges according to the source save description | Walk forward from a genuine in-game loaded save; check the save-point halo every frame |
 | Black Box Area 02 | Different late-game room, walls, vessels, lighting, encounter-enabled field | Scripted camera sweep from a state reached through the Area 01 doorway |
@@ -35,6 +36,15 @@ forest dialogue, Sol Niger analysis, and a Black Box battle. The new Status
 scenario checks that the old long glyph stroke is absent and that the model
 continues through the translucent panel. The equipment scenario checks the
 text region against GS so panel compositing cannot make labels grainy.
+
+The sky-dialogue scene exposed a broad save-glow brightness check that treated
+blue sky as an unrendered glow, exposing a rectangular GS-resolution patch.
+It now accepts only green or neutral glow-like pixels over a non-blue backdrop
+until effect geometry provides bounds; the bounded path also keeps the blurred
+fringe. Dialogue GS bounds follow the visible panel rather than including a
+strip of sky above it.
+The Black Box Area 01 walk checks that the blurred fringe at the save point
+still survives this narrower rule.
 
 The western world-map walk exposed a renderer defect that the older saves did
 not: a 16×16 map particle reused the battle light's texture base and caused a

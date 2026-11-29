@@ -55,6 +55,8 @@ The `celestial-peak-pause-tiles` scenario replays the pause menu for five second
 
 The `celestial-peak-status-glyphs` scenario checks another seam source: menu glyphs uploaded into 16×16 or 32×32 allocations whose draw UVs extend past the allocation. It also verifies that the translucent menu panel keeps Exact scene pixels behind its shade. The `capo-bronco-equipment-hires` and `black-box-items-hires` scenarios exercise related menu text at 1920×1080.
 
+The `celestial-peak-sky-dialogue` scenario replays a bright outdoor sky behind dialogue. It checks that save-point glow retention does not turn the sky into a rectangular GS patch and that the dialogue panel remains intact.
+
 Run `python tools/visual_validation.py performance area07-save-orb --repeats 3` for paired Exact/GS CPU, GPU, and frame-time diagnosis from the same catalog input. The performance command measures at least five seconds after warmup in each renderer and links the per-frame timelines and likely causes in its report. The visual capture itself is not an FPS benchmark.
 
 The [implementation plan](IMPLEMENTATION_PLAN.md) describes how to grow this checkpoint collection into wider renderer, playability, and platform gates.

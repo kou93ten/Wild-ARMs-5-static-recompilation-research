@@ -119,6 +119,27 @@
       "presses": []
     },
     {
+      "id": "celestial-peak-sky-dialogue",
+      "kind": "dialogue-field",
+      "state": "work/native-play/20261129-131959-5bea14/reports/2026-11-29_13-46-50_f096488/report.state",
+      "state_sha256": "8cafdc2719f2b3197f8e96e054cfac4bd45a530c625663bb0d2ec62c4fe6aefe",
+      "card": "work/native-play/20261129-131959-5bea14/reports/2026-11-29_13-46-50_f096488/report.state.ps2",
+      "card_sha256": "eecacd1b28afbd2d9ed5fd2deb9def06cef7b6eac679c4c514d5fc63cec18543",
+      "source_frame": 96488,
+      "capture_frame": 96494,
+      "presentations": 300,
+      "target_fps": 60,
+      "resolution": [1280, 720],
+      "aspect": "16:9",
+      "expect": "panel",
+      "roi": [],
+      "min_roi_error": ["1620,330,1780,450,20", "1200,330,1350,510,36"],
+      "temporal_metric": "p95",
+      "max_temporal_residual": 12,
+      "axes": [],
+      "presses": []
+    },
+    {
       "id": "celestial-peak-status-glyphs",
       "kind": "menu-text",
       "state": "work/native-play/20261129-080030-23235f/reports/2026-11-29_08-11-06_f037699/report.state",

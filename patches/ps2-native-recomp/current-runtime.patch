@@ -692,7 +692,7 @@ index c64b9e6..dd99899 100644
      if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
          return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
-index 0ffb15f..2466f99 100644
+index 0ffb15f..490892b 100644
 --- a/runtime/src/gs/gpu/gpu.cpp
 +++ b/runtime/src/gs/gpu/gpu.cpp
 @@ -26,6 +26,15 @@
@@ -1533,7 +1533,7 @@ index 0ffb15f..2466f99 100644
          cd.compute.constantCount = count;
          cd.compute.constants = constants;
          return wgpuDeviceCreateComputePipeline(g_device, &cd);
-@@ -3034,6 +3657,280 @@ void draw(const State &st, const Vertex *v, int count) {
+@@ -3034,6 +3657,283 @@ void draw(const State &st, const Vertex *v, int count) {
      rec[3] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
      const bool fresh_batch = b.prims.empty();
      b.prims.append(rec, kPrimWords);
@@ -1684,9 +1684,12 @@ index 0ffb15f..2466f99 100644
 +        texture_base == 0x1C00u && ((c.tex0 >> 20) & 0x3Fu) == 0x2Cu &&
 +        (attr & 0x40u) && !(c.test & (1ull << 16)) &&
 +        maxx - minx >= 300 && maxy - miny >= 90 && miny >= 240 && maxy <= 448) {
-+        const std::uint32_t x0 = static_cast<std::uint32_t>(std::clamp(minx - 1, 0, 511));
-+        const std::uint32_t y0 = static_cast<std::uint32_t>(std::clamp(miny - 8, 0, 447));
-+        const std::uint32_t x1 = static_cast<std::uint32_t>(std::clamp(maxx + 4, 0, 512));
++        // The label above the panel is handled by the normal HUD sprite path.
++        // Expanding the whole GS rectangle around it also replaces visible sky
++        // with a strip of the lower-resolution GS backdrop.
++        const std::uint32_t x0 = static_cast<std::uint32_t>(std::clamp(minx, 0, 511));
++        const std::uint32_t y0 = static_cast<std::uint32_t>(std::clamp(miny, 0, 447));
++        const std::uint32_t x1 = static_cast<std::uint32_t>(std::clamp(maxx + 1, 0, 512));
 +        const std::uint32_t y1 = static_cast<std::uint32_t>(std::clamp(maxy + 2, 0, 448));
 +        g_scene_dialogue_bounds[0] = x0 | (y0 << 16);
 +        g_scene_dialogue_bounds[1] = x1 | (y1 << 16);
@@ -1814,7 +1817,7 @@ index 0ffb15f..2466f99 100644
      exact_follow(rec, setup);
      if (g_live && b.route == 1) hw::live_shape(cache.look, setup, rec, fresh_batch);  // the card's checks start now
      b.minx = std::min(b.minx, minx);
-@@ -3319,7 +4216,7 @@ void configure_surface() {
+@@ -3319,7 +4219,7 @@ void configure_surface() {
      WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
      config.device = g_device;
      config.format = g_surface_format;
@@ -1823,7 +1826,7 @@ index 0ffb15f..2466f99 100644
      config.width = std::max(g_surface_width, 1u);
      config.height = std::max(g_surface_height, 1u);
      config.presentMode = g_present_mode;
-@@ -3335,6 +4232,770 @@ void configure_surface() {
+@@ -3335,6 +4235,782 @@ void configure_surface() {
      wgpuSurfaceConfigure(g_surface, &config);
  }
  
@@ -2402,15 +2405,27 @@ index 0ffb15f..2466f99 100644
 +        return vec4<f32>(0.0);
 +      }
 +      // A loaded save point can already contain its bright halo in GS memory
-+      // before any new halo draw establishes tracked bounds. Preserve only
-+      // bright green/white light pixels that the exact field is missing.
++      // before a new glow draw establishes bounds. Preserve its green/neutral
++      // pixels in that phase; blue sky also meets the brightness test but is
++      // not a glow and would expose a rectangular GS-resolution patch.
 +      let field_light_region = (x >= 32 && x < 480 && y >= 120 && y < 390) ||
 +                               (x >= 160 && x < 352 && y >= 390 && y < 448);
++      // The blurred halo extends beyond its source geometry. Expand this
++      // particular bright-pixel check without widening the separate effect
++      // blend, whose footprint is already correct.
++      let tracked_save_light = (params.snapshot_flags & (131072u | 16777216u)) != 0u &&
++          x >= i32(params.tiled_xy0 & 65535u) - 16 && x < i32(params.tiled_xy1 & 65535u) + 16 &&
++          y >= i32(params.tiled_xy0 >> 16u) - 16 && y < i32(params.tiled_xy1 >> 16u) + 16;
 +      if ((params.snapshot_flags & 67108864u) != 0u && field_light_region) {
 +        let current_light = rgb(current_vram[word]);
++        let save_like_colour = current_light.r >= current_light.g * 0.90 ||
++                               current_light.g >= current_light.b * 1.02;
++        let blue_backdrop = scene_pixel.b > scene_pixel.r * 1.10 &&
++                            scene_pixel.b >= scene_pixel.g * 1.03;
 +        if (current_light.g > 0.65 && current_light.g > scene_pixel.g + 0.06 &&
 +            current_light.g >= current_light.r * 0.90 &&
-+            current_light.g >= current_light.b * 0.90) {
++            current_light.g >= current_light.b * 0.90 &&
++            (tracked_save_light || (save_like_colour && !blue_backdrop))) {
 +          return vec4<f32>(0.0);
 +        }
 +      }
@@ -2594,7 +2609,7 @@ index 0ffb15f..2466f99 100644
  const char *present_mode_name(WGPUPresentMode mode) {
      switch (mode) {
      case WGPUPresentMode_Fifo: return "Fifo";
-@@ -3413,6 +5074,16 @@ bool attach_surface(const SurfaceTarget &target) {
+@@ -3413,6 +5089,16 @@ bool attach_surface(const SurfaceTarget &target) {
          std::fprintf(stderr, "[gpu] presenting with %s (the surface offers %s), frame latency %s\n", present_mode_name(g_present_mode), offers.c_str(),
                       g_frame_latency ? std::to_string(g_frame_latency).c_str() : "default");
      }
@@ -2611,7 +2626,7 @@ index 0ffb15f..2466f99 100644
      wgpuSurfaceCapabilitiesFreeMembers(caps);
      g_surface_width = target.width;
      g_surface_height = target.height;
-@@ -3467,7 +5138,7 @@ bool attach_surface(const SurfaceTarget &target) {
+@@ -3467,7 +5153,7 @@ bool attach_surface(const SurfaceTarget &target) {
      bd.entries = be;
      g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
      wgpuBindGroupLayoutRelease(layout);
@@ -2620,7 +2635,7 @@ index 0ffb15f..2466f99 100644
  }
  
  void resize_surface(std::uint32_t width, std::uint32_t height) {
-@@ -3475,6 +5146,7 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
+@@ -3475,6 +5161,7 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
      g_surface_width = width;
      g_surface_height = height;
      configure_surface();
@@ -2628,7 +2643,7 @@ index 0ffb15f..2466f99 100644
  }
  
  bool has_surface() { return g_surface != nullptr; }
-@@ -3609,9 +5281,9 @@ bool present(const DisplaySource &src) {
+@@ -3609,9 +5296,9 @@ bool present(const DisplaySource &src) {
      const std::uint32_t param = display_params(src, current);
      push_display(src, current, param);
      const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
@@ -2640,7 +2655,7 @@ index 0ffb15f..2466f99 100644
      wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
      ++g_field;
      g_have_previous = true;
-@@ -3633,17 +5305,74 @@ bool present(const DisplaySource &src) {
+@@ -3633,17 +5320,74 @@ bool present(const DisplaySource &src) {
      if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
          if (st.texture) wgpuTextureRelease(st.texture);
          submit();  // the chip still gets the work; only the screen misses this picture
@@ -2715,7 +2730,7 @@ index 0ffb15f..2466f99 100644
  #endif
      ps2::hitch::enter_present_stage(nullptr);
      if (log.on) log.lap(log.present);
-@@ -3789,9 +5518,9 @@ bool present_again() {
+@@ -3789,9 +5533,9 @@ bool present_again() {
      // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
      // window's size and the picture look of now
      const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
