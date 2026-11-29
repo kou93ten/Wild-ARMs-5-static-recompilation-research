@@ -153,7 +153,8 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
           continuous_ready: bool = False, synchronized_static_gs: bool = False,
           timeline: Path | None = None, max_temporal_residual: float | None = None,
           min_gameplay_frames: int = 0, temporal_metric: str = "max",
-          seam_checks: tuple[tuple[int, int, int, int, int, float], ...] = ()) -> None:
+          seam_checks: tuple[tuple[int, int, int, int, int, float], ...] = (),
+          min_regions: tuple[tuple[int, int, int, int, float], ...] = ()) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     captures = manifest["captures"]
     if not captures or len(captures) != manifest["capture_count"]:
@@ -235,6 +236,10 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
         if ready:
             ready_count += 1
             if not flags & FALLBACK:
+                for region in min_regions:
+                    error = region_error(present, reference, region)
+                    if error < region[4]:
+                        raise ValueError(f"Presentation {index} region {region[:4]} error {error:.3f} below {region[4]}")
                 for region in regions:
                     error = region_error(present, reference, region)
                     if error > region[4]:
@@ -294,6 +299,8 @@ if __name__ == "__main__":
     parser.add_argument("--expect", choices=("mixed", "fallback", "panel", "exact", "gs-only"), default="mixed")
     parser.add_argument("--roi", action="append", default=[],
                         help="x0,y0,x1,y1,max-MAE at a 1920x1080 reference size; checks every ready exact presentation")
+    parser.add_argument("--min-roi-error", action="append", default=[],
+                        help="x0,y0,x1,y1,min-MAE; verifies that exact pixels replace GS in a specified region")
     parser.add_argument("--continuous-ready", action="store_true",
                         help="reject a GS-only presentation after the exact scene first becomes ready")
     parser.add_argument("--synchronized-static-gs", action="store_true",
@@ -311,10 +318,13 @@ if __name__ == "__main__":
     regions = tuple(tuple(map(float, value.split(","))) for value in args.roi)
     if any(len(region) != 5 or any(int(v) != v for v in region[:4]) for region in regions):
         parser.error("--roi requires x0,y0,x1,y1,max-MAE")
+    min_regions = tuple(tuple(map(float, value.split(","))) for value in args.min_roi_error)
+    if any(len(region) != 5 or any(int(v) != v for v in region[:4]) for region in min_regions):
+        parser.error("--min-roi-error requires x0,y0,x1,y1,min-MAE")
     seams = tuple(tuple(map(float, value.split(","))) for value in args.seam)
     if any(len(seam) != 6 or any(int(v) != v for v in seam[:5]) for seam in seams):
         parser.error("--seam requires left-x,line-x,right-x,top-y,bottom-y,min-contrast")
     seams = tuple((*map(int, seam[:5]), seam[5]) for seam in seams)
     check(args.manifest, args.expect, regions, args.continuous_ready, args.synchronized_static_gs,
           args.timeline, args.max_temporal_residual, args.min_gameplay_frames, args.temporal_metric,
-          seams)
+          seams, min_regions)

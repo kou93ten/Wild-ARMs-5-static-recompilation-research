@@ -165,6 +165,8 @@ def check_capture(item: dict, manifest: Path, folder: Path, summary: dict) -> No
                "--temporal-metric", item.get("temporal_metric", "max")]
     for roi in item["roi"]:
         checker.extend(("--roi", roi))
+    for roi in item.get("min_roi_error", []):
+        checker.extend(("--min-roi-error", roi))
     for seam in item.get("seams", []):
         checker.extend(("--seam", seam))
     summary["check_command"] = checker

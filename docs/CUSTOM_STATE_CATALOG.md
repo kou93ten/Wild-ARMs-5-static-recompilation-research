@@ -10,6 +10,8 @@ Exact/GS presentations at the current 60 FPS target.
 | --- | --- | --- |
 | Early F9 field and menus | Area 04 forest and dialogue, status and equipment screens, early battle effects | Static and moving Exact/GS sequences; explicit GS-only status menu expectation |
 | Celestial Peak pause menu | Six illustrated tiles, including the selected tile with a formerly visible dark vertical edge | 300-frame paired replay plus a numeric edge-contrast check that rejects the original seam |
+| Celestial Peak Status detail | Selected Status label, Dean and Original Commands text, translucent panel with a rotating model behind it | 1920×1080 five-second paired replay; glyph-seam contrast and native-panel checks; matched 4K captures of the model behind the shade |
+| Capo Bronco equipment and Black Box items | Other character, item, stat, and controller-label layouts using the menu glyph texture ring | Separate 1920×1080 five-second paired replays; comparison against their earlier builds |
 | Black Box Area 01 | Late-game save point, new room art, level-100 save with all Ex.Keys and extensive badges according to the source save description | Walk forward from a genuine in-game loaded save; check the save-point halo every frame |
 | Black Box Area 02 | Different late-game room, walls, vessels, lighting, encounter-enabled field | Scripted camera sweep from a state reached through the Area 01 doorway |
 | Black Box Duel battle | Different enemies and late-game party stats | In-game Duel Sign encounter from Area 02; paired battle sequence |
@@ -26,6 +28,13 @@ Exact/GS presentations at the current 60 FPS target.
 | Edited late Area 08 | Six level-100 characters and late items in a further forest path | Reuse place 7, set room 7, and take coordinates from a separate F9 field state; in-game load and scripted walk |
 | Edited late forest Area 01 | Six level-100 characters and late items in the opening forest path | Reuse place 7, set room 0, and take coordinates from a field F9 state with no card save for that room |
 | Edited late western world map | Six level-100 characters and late items on a distinct western Filgaia path | Reuse place 61 / room 0 with coordinates from the W01 F9 camera state; in-game load and scripted walk |
+
+The menu-glyph change was also compared at matched 1920×1080 frames in seven
+existing states: early status and equipment, Black Box party and items,
+forest dialogue, Sol Niger analysis, and a Black Box battle. The new Status
+scenario checks that the old long glyph stroke is absent and that the model
+continues through the translucent panel. The equipment scenario checks the
+text region against GS so panel compositing cannot make labels grainy.
 
 The western world-map walk exposed a renderer defect that the older saves did
 not: a 16×16 map particle reused the battle light's texture base and caused a
