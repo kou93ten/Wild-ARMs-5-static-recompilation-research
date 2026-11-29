@@ -1,6 +1,6 @@
 """Opt-in, repeatable performance capture from a native PS2STATE checkpoint.
 
-The normal .cmd launchers do not invoke this tool or set its environment variables.
+The normal Play Wild ARMs 5.bat launcher does not invoke this tool or set its environment variables.
 """
 
 from __future__ import annotations
@@ -387,6 +387,8 @@ def main() -> int:
     parser.add_argument("--gs-scale", type=int, choices=range(1, 7), default=4)
     parser.add_argument("--axis", action="append", default=[],
                         help="script analog input as FRAME:rx|ry|lx|ly:VALUE:DURATION; repeatable")
+    parser.add_argument("--press", action="append", default=[],
+                        help="script button input as FRAME:BUTTON:DURATION; repeatable")
     parser.add_argument("--sample-cpu", action="store_true", help="sample emulation-thread call sites (adds overhead)")
     parser.add_argument("--render-profile", action="store_true", help="time CPU-side GS draw preparation (adds overhead)")
     parser.add_argument("--gpu-profile", action="store_true", help="collect GPU command timestamps (adds overhead)")
@@ -414,6 +416,9 @@ def main() -> int:
     for axis in args.axis:
         if not re.fullmatch(r"\d+:(?:rx|ry|lx|ly):\d{1,3}:\d+", axis):
             parser.error(f"invalid --axis specification: {axis}")
+    for press in args.press:
+        if not re.fullmatch(r"\d+:[a-z0-9]+(?:\+[a-z0-9]+)*:\d+", press):
+            parser.error(f"invalid --press specification: {press}")
     state = (args.state or latest_state()).resolve()
     if not state.is_file() or not validate_state(state):
         parser.error("--state must be a native PS2STATE v4-v9 file, not a PCSX2 .p2s")
@@ -436,6 +441,8 @@ def main() -> int:
         command += ["--window-size", args.window_size]
     for axis in args.axis:
         command += ["--axis", axis]
+    for press in args.press:
+        command += ["--press", press]
     env = os.environ.copy()
     for key in DIAGNOSTIC_ENV:
         env.pop(key, None)
@@ -470,7 +477,8 @@ def main() -> int:
                 "planned_measured_frames": args.frames - args.warmup,
                 "renderer": args.renderer, "display_mode": args.display_mode,
                 "window_size": args.window_size, "aspect": args.aspect,
-                "gs_scale": args.gs_scale, "axes": args.axis, "sample_cpu": args.sample_cpu,
+                "gs_scale": args.gs_scale, "axes": args.axis, "presses": args.press,
+                "sample_cpu": args.sample_cpu,
                 "render_profile": args.render_profile, "gpu_profile": args.gpu_profile,
                 "gpu_bench_frame": args.gpu_bench_frame, "batch_log_frame": args.batch_log_frame,
                 "batch_summary": args.batch_summary,

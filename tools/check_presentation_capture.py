@@ -8,6 +8,7 @@ the rest of the exact-size scene may legitimately differ from the GS image.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import math
 import re
@@ -49,6 +50,12 @@ def png_pixels(path: Path) -> tuple[int, int, int, bytes]:
     raw = zlib.decompress(compressed)
     if len(raw) != height * (stride + 1):
         raise ValueError(f"Incorrect PNG data length: {path}")
+    if all(raw[y * (stride + 1)] == 0 for y in range(height)):
+        # The diagnostic runner writes unfiltered rows. Copying those rows in
+        # C avoids a per-channel Python filter loop for hundreds of frames.
+        pixels = b"".join(raw[y * (stride + 1) + 1 : (y + 1) * (stride + 1)]
+                          for y in range(height))
+        return width, height, channels, pixels
     pixels = bytearray(height * stride)
     previous = bytearray(stride)
     for y in range(height):
@@ -125,8 +132,27 @@ def region_error(
     return error / ((right - left) * (bottom - top) * 3)
 
 
+def tile_luminance(image: tuple[int, int, int, bytes]) -> tuple[float, ...]:
+    """Small spatial summary for paired frame-to-frame change checks."""
+    width, height, channels, pixels = image
+    values = []
+    for tile_y in range(9):
+        for tile_x in range(16):
+            total = 0
+            for sample_y in range(8):
+                y = min(height - 1, ((tile_y * 8 + sample_y) * height * 2 + height) // (9 * 8 * 2))
+                for sample_x in range(8):
+                    x = min(width - 1, ((tile_x * 8 + sample_x) * width * 2 + width) // (16 * 8 * 2))
+                    offset = (y * width + x) * channels
+                    total += sum(pixels[offset + color] for color in range(3))
+            values.append(total / (8 * 8 * 3))
+    return tuple(values)
+
+
 def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, int, float], ...] = (),
-          continuous_ready: bool = False, synchronized_static_gs: bool = False) -> None:
+          continuous_ready: bool = False, synchronized_static_gs: bool = False,
+          timeline: Path | None = None, max_temporal_residual: float | None = None,
+          min_gameplay_frames: int = 0, temporal_metric: str = "max") -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     captures = manifest["captures"]
     if not captures or len(captures) != manifest["capture_count"]:
@@ -141,6 +167,10 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
     previous_frame = -1
     previous_present = previous_reference = None
     previous_ready = False
+    previous_tiles = previous_reference_tiles = None
+    timeline_rows = []
+    temporal_failures = []
+    first_frame = captures[0]["frame"]
     for expected_index, capture in enumerate(captures):
         index = capture["index"]
         if index != expected_index:
@@ -157,6 +187,26 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
         reference = png_pixels(Path(capture["reference"]))
         if present[:3] != reference[:3]:
             raise ValueError(f"Presentation {index} dimensions differ")
+        if timeline is not None or max_temporal_residual is not None:
+            exact_tiles = tile_luminance(present)
+            gs_tiles = tile_luminance(reference)
+            spatial_error = sum(abs(a - b) for a, b in zip(exact_tiles, gs_tiles)) / len(exact_tiles)
+            if previous_tiles is None:
+                residual_max = residual_p95 = 0.0
+            else:
+                residuals = sorted(abs((a - p) - (b - q)) for a, p, b, q in
+                                   zip(exact_tiles, previous_tiles, gs_tiles, previous_reference_tiles))
+                residual_max = residuals[-1]
+                residual_p95 = residuals[int(0.95 * (len(residuals) - 1))]
+            timeline_rows.append({"index": index, "frame": capture["frame"],
+                                  "spatial_luma_error": round(spatial_error, 3),
+                                  "temporal_residual_p95": round(residual_p95, 3),
+                                  "temporal_residual_max": round(residual_max, 3),
+                                  "matches_gs": capture["matches_gs"]})
+            selected_residual = residual_max if temporal_metric == "max" else residual_p95
+            if max_temporal_residual is not None and selected_residual > max_temporal_residual:
+                temporal_failures.append((index, capture["frame"], selected_residual))
+            previous_tiles, previous_reference_tiles = exact_tiles, gs_tiles
         matches = present[3] == reference[3]
         if matches != capture["matches_gs"]:
             raise ValueError(f"Presentation {index} manifest comparison is stale")
@@ -191,6 +241,20 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
             raise ValueError(f"Presentation {index} differs from GS before the exact scene is ready")
         print(f"p{index} f{capture['frame']} ready={ready} flags={flags} GS={'equal' if matches else 'different'}")
         previous_present, previous_reference, previous_ready = present, reference, bool(ready)
+    # A display presentation can repeat one game frame near a vblank. Allow a
+    # small number of repeats while still rejecting a 30 Hz game presented
+    # twice per frame and counting all requested 60 Hz pictures.
+    min_span = min_gameplay_frames - max(2, min_gameplay_frames // 50)
+    if min_gameplay_frames and (len(captures) < min_gameplay_frames or
+                                captures[-1]["frame"] - first_frame < min_span):
+        raise ValueError(f"Capture does not span {min_gameplay_frames} presentations at gameplay cadence: "
+                         f"{len(captures)} presentations, frames {first_frame}-{captures[-1]['frame']}")
+    if timeline is not None:
+        timeline.parent.mkdir(parents=True, exist_ok=True)
+        with timeline.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.DictWriter(stream, fieldnames=timeline_rows[0].keys())
+            writer.writeheader()
+            writer.writerows(timeline_rows)
     if ready_count == 0:
         raise ValueError("The sequence never presented a ready exact scene")
     if expect == "fallback" and fallback_count != ready_count:
@@ -199,6 +263,10 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
         raise ValueError("The dialogue panel or surrounding exact scene was not maintained")
     if expect == "exact" and (fallback_count or panel_count or exact_count == 0):
         raise ValueError("The ordinary exact scene was replaced by a fallback")
+    if temporal_failures:
+        sample = ", ".join(f"p{i}/f{frame}={residual:.1f}" for i, frame, residual in temporal_failures[:8])
+        raise ValueError(f"{len(temporal_failures)} temporal {temporal_metric} residuals exceed "
+                         f"{max_temporal_residual}: {sample}")
     print(f"PASS: {len(captures)} presentations; ready={ready_count}, fallback={fallback_count}, panel={panel_count}, exact={exact_count}")
 
 
@@ -212,8 +280,16 @@ if __name__ == "__main__":
                         help="reject a GS-only presentation after the exact scene first becomes ready")
     parser.add_argument("--synchronized-static-gs", action="store_true",
                         help="reject native image changes when the paired GS image repeats unchanged")
+    parser.add_argument("--timeline", type=Path, help="write sampled paired-frame luminance and temporal differences as CSV")
+    parser.add_argument("--max-temporal-residual", type=float,
+                        help="maximum selected Exact-vs-GS frame-change residual; use scenario-specific limits")
+    parser.add_argument("--temporal-metric", choices=("max", "p95"), default="max",
+                        help="max detects localized blinking; p95 tolerates sharp edges in moving cameras")
+    parser.add_argument("--min-gameplay-frames", type=int, default=0,
+                        help="require this many presentations and a game-frame span within 2 percent")
     args = parser.parse_args()
     regions = tuple(tuple(map(float, value.split(","))) for value in args.roi)
     if any(len(region) != 5 or any(int(v) != v for v in region[:4]) for region in regions):
         parser.error("--roi requires x0,y0,x1,y1,max-MAE")
-    check(args.manifest, args.expect, regions, args.continuous_ready, args.synchronized_static_gs)
+    check(args.manifest, args.expect, regions, args.continuous_ready, args.synchronized_static_gs,
+          args.timeline, args.max_temporal_residual, args.min_gameplay_frames, args.temporal_metric)

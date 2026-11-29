@@ -2527,7 +2527,7 @@ index 0ffb15f..883f277 100644
 +    g_present_capture_output_path = g_present_capture_path;
 +    if (!g_present_capture_request_path.empty()) g_present_capture_done = true;
 +    g_present_capture_at = std::strtoull(os::env("PS2_PRESENT_CAPTURE_AT").c_str(), nullptr, 10);
-+    if (const unsigned count = std::strtoul(os::env("PS2_PRESENT_CAPTURE_COUNT").c_str(), nullptr, 10); count >= 1 && count <= 120)
++    if (const unsigned count = std::strtoul(os::env("PS2_PRESENT_CAPTURE_COUNT").c_str(), nullptr, 10); count >= 1 && count <= 600)
 +        g_present_capture_limit = count;
 +    g_surface_copyable = !g_present_capture_path.empty() && (caps.usages & WGPUTextureUsage_CopySrc) != 0;
 +    if (!g_present_capture_path.empty() && !g_surface_copyable)

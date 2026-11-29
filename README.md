@@ -45,6 +45,14 @@ Edit the settings at the top of [Play Wild ARMs 5.bat](Play%20Wild%20ARMs%205.ba
 
 Run `"Play Wild ARMs 5.bat" --dry-run` from Command Prompt to preview the selected state and native command without starting the game. Performance telemetry remains opt-in through the diagnostic tools; the ordinary launcher does not enable it. The launcher still relies on a local build and a configured disc path, so it is not yet a portable installer.
 
+## Automated visual validation
+
+The opt-in [visual scenario catalog](visual_validation_catalog.json) identifies local state/card fixtures by hash. With the local build and disc configured, run `python tools/visual_validation.py preflight` to check all fixtures, `python tools/visual_validation.py run area07-save-orb` for one five-second paired Exact/GS sequence, or `python tools/visual_validation.py run-all` for the catalog. Use `python tools/visual_validation.py analyze area07-save-orb PATH_TO_CAPTURE_JSON` to recheck saved frames without launching the game. The runner scripts input and writes captures, a frame-by-frame checker log, a temporal-difference CSV, and a local side-by-side review page under ignored `work/visual-validation/`. Missing or changed fixtures block the scenario; they are not treated as passes. This diagnostic workflow does not use desktop automation or change the ordinary launcher.
+
+Run `python tools/visual_validation.py performance area07-save-orb --repeats 3` for paired Exact/GS CPU, GPU, and frame-time diagnosis from the same catalog input. The performance command measures at least five seconds after warmup in each renderer and links the per-frame timelines and likely causes in its report. The visual capture itself is not an FPS benchmark.
+
+The current catalog starts with three reproducible field and battle fixtures. The [implementation plan](IMPLEMENTATION_PLAN.md) describes how to grow it into wider renderer, playability, and platform gates.
+
 ## Game data
 
 **No ISO, ROM, boot ELF, BIOS, memory card, save state, extracted archive, or generated game binary is included.** Supply your own legally obtained copy of the game. The repository's ignore rules also keep local captures and toolchains out of Git.

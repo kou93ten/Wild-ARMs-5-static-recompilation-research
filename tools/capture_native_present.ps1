@@ -8,9 +8,10 @@ param(
     [Parameter(Mandatory)][int]$Height,
     [ValidateRange(1, 6)][int]$Scale = 1,
     [ValidateRange(0, 10)][int]$TailFrames = 0,
-    [ValidateRange(1, 120)][int]$ConsecutiveFrames = 1,
+    [ValidateRange(1, 600)][int]$ConsecutiveFrames = 1,
     [string[]]$Press = @(),
     [string[]]$Axis = @(),
+    [string]$InputPlan = '',
     [long]$SaveStateAt = 0,
     [string]$NativeReplay = '',
     [switch]$SceneProbe,
@@ -20,12 +21,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
 if ($Width -lt 320 -or $Height -lt 240 -or $Width -gt 8192 -or $Height -gt 8192) {
     throw 'Capture size must be between 320x240 and 8192x8192.'
 }
 if ($Frame -lt 0) { throw 'Frame must be nonnegative.' }
 if ($SaveStateAt -lt 0) { throw 'SaveStateAt must be nonnegative.' }
 if ($SceneGridScale -and -not $SceneProbe) { throw '-SceneGridScale requires -SceneProbe.' }
+if ($InputPlan) {
+    if ($Press.Count -or $Axis.Count) { throw '-InputPlan cannot be combined with -Press or -Axis.' }
+    $plan = Get-Content -LiteralPath (Resolve-Path -LiteralPath $InputPlan) -Raw | ConvertFrom-Json
+    $Press = @($plan.presses | Where-Object { $_ })
+    $Axis = @($plan.axes | Where-Object { $_ })
+}
 # Scene probes use the runtime's drawable-size scale selection unless the
 # caller asks for a fixed comparison scale. Ordinary GS captures stay at 1x.
 $useAutoScale = $SceneProbe -and -not $PSBoundParameters.ContainsKey('Scale')
@@ -50,6 +58,7 @@ if ($RenderDoc -and -not (Test-Path -LiteralPath $renderdocCommand -PathType Lea
 $runName = '{0}-{1}-{2}x{3}-{4}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $Aspect.Replace(':', 'x'), $Width, $Height, ([guid]::NewGuid().ToString('N').Substring(0, 6))
 $runDir = Join-Path $project "work\native-present\$runName"
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+Write-Output "Capture run folder: $runDir"
 $card = Join-Path $runDir 'card.ps2'
 $picture = Join-Path $runDir 'present.png'
 $referencePicture = Join-Path $runDir 'reference.png'
@@ -170,7 +179,9 @@ if ($ConsecutiveFrames -gt 1) {
 }
 $manifest = [ordered]@{
     state = $statePath
+    state_sha256 = (Get-FileHash -LiteralPath $statePath -Algorithm SHA256).Hash.ToLowerInvariant()
     card_source = $cardSourcePath
+    card_source_sha256 = (Get-FileHash -LiteralPath $cardSourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
     aspect = $Aspect
     mode = $Mode
     requested_resolution = "${Width}x${Height}"
