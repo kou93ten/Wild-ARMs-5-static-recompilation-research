@@ -152,7 +152,8 @@ def tile_luminance(image: tuple[int, int, int, bytes]) -> tuple[float, ...]:
 def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, int, float], ...] = (),
           continuous_ready: bool = False, synchronized_static_gs: bool = False,
           timeline: Path | None = None, max_temporal_residual: float | None = None,
-          min_gameplay_frames: int = 0, temporal_metric: str = "max") -> None:
+          min_gameplay_frames: int = 0, temporal_metric: str = "max",
+          seam_checks: tuple[tuple[int, int, int, int, int, float], ...] = ()) -> None:
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     captures = manifest["captures"]
     if not captures or len(captures) != manifest["capture_count"]:
@@ -187,6 +188,20 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
         reference = png_pixels(Path(capture["reference"]))
         if present[:3] != reference[:3]:
             raise ValueError(f"Presentation {index} dimensions differ")
+        for left, line, right, top, bottom, minimum in seam_checks:
+            width, height, channels, pixels = present
+            if not (0 <= left < line < right < width and 0 <= top < bottom <= height):
+                raise ValueError("Seam check lies outside the captured image")
+            contrast = 0.0
+            for y in range(top, bottom):
+                def luma(x: int) -> float:
+                    offset = (y * width + x) * channels
+                    return sum(pixels[offset:offset + 3]) / 3
+                contrast += luma(line) - (luma(left) + luma(right)) / 2
+            contrast /= bottom - top
+            if contrast < minimum:
+                raise ValueError(f"Presentation {index} vertical seam at x={line}: "
+                                 f"contrast {contrast:.2f} below {minimum}")
         if timeline is not None or max_temporal_residual is not None:
             exact_tiles = tile_luminance(present)
             gs_tiles = tile_luminance(reference)
@@ -290,9 +305,16 @@ if __name__ == "__main__":
                         help="max detects localized blinking; p95 tolerates sharp edges in moving cameras")
     parser.add_argument("--min-gameplay-frames", type=int, default=0,
                         help="require this many presentations and a game-frame span within 2 percent")
+    parser.add_argument("--seam", action="append", default=[],
+                        help="left-x,line-x,right-x,top-y,bottom-y,min-contrast; detects dark vertical sprite seams")
     args = parser.parse_args()
     regions = tuple(tuple(map(float, value.split(","))) for value in args.roi)
     if any(len(region) != 5 or any(int(v) != v for v in region[:4]) for region in regions):
         parser.error("--roi requires x0,y0,x1,y1,max-MAE")
+    seams = tuple(tuple(map(float, value.split(","))) for value in args.seam)
+    if any(len(seam) != 6 or any(int(v) != v for v in seam[:5]) for seam in seams):
+        parser.error("--seam requires left-x,line-x,right-x,top-y,bottom-y,min-contrast")
+    seams = tuple((*map(int, seam[:5]), seam[5]) for seam in seams)
     check(args.manifest, args.expect, regions, args.continuous_ready, args.synchronized_static_gs,
-          args.timeline, args.max_temporal_residual, args.min_gameplay_frames, args.temporal_metric)
+          args.timeline, args.max_temporal_residual, args.min_gameplay_frames, args.temporal_metric,
+          seams)

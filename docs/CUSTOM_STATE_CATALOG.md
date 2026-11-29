@@ -9,6 +9,7 @@ Exact/GS presentations at the current 60 FPS target.
 | Checkpoint group | Distinct content | Automated route |
 | --- | --- | --- |
 | Early F9 field and menus | Area 04 forest and dialogue, status and equipment screens, early battle effects | Static and moving Exact/GS sequences; explicit GS-only status menu expectation |
+| Celestial Peak pause menu | Six illustrated tiles, including the selected tile with a formerly visible dark vertical edge | 300-frame paired replay plus a numeric edge-contrast check that rejects the original seam |
 | Black Box Area 01 | Late-game save point, new room art, level-100 save with all Ex.Keys and extensive badges according to the source save description | Walk forward from a genuine in-game loaded save; check the save-point halo every frame |
 | Black Box Area 02 | Different late-game room, walls, vessels, lighting, encounter-enabled field | Scripted camera sweep from a state reached through the Area 01 doorway |
 | Black Box Duel battle | Different enemies and late-game party stats | In-game Duel Sign encounter from Area 02; paired battle sequence |
