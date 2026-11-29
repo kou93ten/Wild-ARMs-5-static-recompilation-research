@@ -15,6 +15,7 @@ param(
     [ValidateSet('4:3', '16:10', '16:9', '21:9')]
     [string]$Aspect = '4:3',
     [int[]]$FrameAt = @(),
+    [switch]$LiveEE,
     [switch]$TraceSyscalls,
     [switch]$TraceThreads,
     [switch]$TraceIO,
@@ -51,7 +52,8 @@ if ($Scenario -eq 'saved-field') {
         throw 'The reference memory card differs from the captured baseline.'
     }
     Copy-Item -LiteralPath $sourceCard -Destination $card
-    $presses = @('3000:start:30', '3300:cross:12', '4000:up:12', '4150:cross:12')
+    $presses = @('3000:start:30', '3300:cross:12')
+    $presses += @('4000:up:12', '4150:cross:12')
 } else {
     $presses = @('3000:start:30', '3300:right:12', '3450:cross:12', '3700:up:12', '3850:cross:12', '4700:cross:12')
 }
@@ -101,6 +103,7 @@ if ($SaveStateAt -gt 0) {
     pcsx2_movie_anchor_native = $Pcsx2MovieAnchorNative
     pcsx2_movie_anchor_source = $Pcsx2MovieAnchorSource
     frame_at = $FrameAt
+    live_ee = [bool]($LiveEE -or $env:PS2_EE_LIVE -eq '1')
     trace_syscalls = [bool]$TraceSyscalls
     trace_threads = [bool]$TraceThreads
     trace_io = [bool]$TraceIO
@@ -117,6 +120,7 @@ if ($SaveStateAt -gt 0) {
 } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $runDir 'run.json') -Encoding utf8
 
 $env:PS2_DEBUG_REQUEUE = '1'
+if ($LiveEE) { $env:PS2_EE_LIVE = '1' }
 $env:PS2_GS_IMR_PENDING_IRQ = '0'
 $env:PS2_GS_REJECT_INVALID_STQ = '1'
 $env:PS2_GPU_LOW_POWER = '1'
@@ -124,9 +128,28 @@ $env:PS2_DUMP = Join-Path $runDir 'ram.bin'
 $log = Join-Path $runDir 'run.log'
 & $runner @arguments 2>&1 | Out-File -FilePath $log -Encoding utf8
 $result = $LASTEXITCODE
+$stopMatch = Select-String -LiteralPath $log -Pattern '^\[ee\] stopped after (\d+) frames' | Select-Object -Last 1
+$observedFrames = if ($stopMatch) { [int]$stopMatch.Matches[0].Groups[1].Value } else { -1 }
+if ($result -eq 0 -and $observedFrames -ne $Frames) {
+    Write-Error "Native run stopped at frame $observedFrames instead of $Frames." -ErrorAction Continue
+    $result = 1
+}
+if ($result -eq 0 -and $SaveStateAt -gt 0 -and -not (Test-Path -LiteralPath (Join-Path $runDir 'checkpoint.p2state') -PathType Leaf)) {
+    Write-Error "Native checkpoint was not written at frame $SaveStateAt." -ErrorAction Continue
+    $result = 1
+}
+foreach ($frame in $FrameAt) {
+    $shot = Join-Path $shots ('frame_{0}.ppm' -f $frame.ToString('D5'))
+    if ($result -eq 0 -and -not (Test-Path -LiteralPath $shot -PathType Leaf)) {
+        Write-Error "Requested frame image missing: $shot" -ErrorAction Continue
+        $result = 1
+    }
+}
 Write-Output "Run: $runDir"
 Write-Output "Exit code: $result"
-if ($SaveStateAt -gt 0) { Write-Output "Native state: $(Join-Path $runDir 'checkpoint.p2state')" }
+if ($SaveStateAt -gt 0 -and (Test-Path -LiteralPath (Join-Path $runDir 'checkpoint.p2state') -PathType Leaf)) {
+    Write-Output "Native state: $(Join-Path $runDir 'checkpoint.p2state')"
+}
 Get-Content -LiteralPath $log | Select-String '^\[ee\] stopped after|^\[ee\] no translated code|^\[mc\] card use so far' | ForEach-Object { $_.Line }
 if ($Scenario -eq 'saved-field') {
     $cardHash = (Get-FileHash -LiteralPath $card -Algorithm SHA256).Hash.ToLowerInvariant()

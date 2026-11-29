@@ -163,7 +163,7 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
     states = {int(m[2]): m for m in COMPOSITE.finditer(log)}
     ratio = manifest["aspect"].split(":")
     aspect = int(ratio[0]) / int(ratio[1])
-    ready_count = panel_count = exact_count = fallback_count = 0
+    ready_count = panel_count = exact_count = fallback_count = equal_count = 0
     previous_frame = -1
     previous_present = previous_reference = None
     previous_ready = False
@@ -208,6 +208,7 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
                 temporal_failures.append((index, capture["frame"], selected_residual))
             previous_tiles, previous_reference_tiles = exact_tiles, gs_tiles
         matches = present[3] == reference[3]
+        equal_count += matches
         if matches != capture["matches_gs"]:
             raise ValueError(f"Presentation {index} manifest comparison is stale")
         ready, flags = int(state[3]), int(state[4])
@@ -255,7 +256,9 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
             writer = csv.DictWriter(stream, fieldnames=timeline_rows[0].keys())
             writer.writeheader()
             writer.writerows(timeline_rows)
-    if ready_count == 0:
+    if expect == "gs-only" and (ready_count or equal_count != len(captures)):
+        raise ValueError("GS-only menu unexpectedly entered the exact scene or diverged from GS")
+    if ready_count == 0 and expect != "gs-only":
         raise ValueError("The sequence never presented a ready exact scene")
     if expect == "fallback" and fallback_count != ready_count:
         raise ValueError("A presentation left the expected GS fallback")
@@ -273,7 +276,7 @@ def check(manifest_path: Path, expect: str, regions: tuple[tuple[int, int, int, 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("--expect", choices=("mixed", "fallback", "panel", "exact"), default="mixed")
+    parser.add_argument("--expect", choices=("mixed", "fallback", "panel", "exact", "gs-only"), default="mixed")
     parser.add_argument("--roi", action="append", default=[],
                         help="x0,y0,x1,y1,max-MAE at a 1920x1080 reference size; checks every ready exact presentation")
     parser.add_argument("--continuous-ready", action="store_true",

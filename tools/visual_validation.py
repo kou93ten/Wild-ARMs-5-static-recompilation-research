@@ -20,6 +20,8 @@ import statistics
 import subprocess
 import sys
 
+from check_presentation_capture import png_pixels
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CATALOG = ROOT / "visual_validation_catalog.json"
@@ -27,6 +29,7 @@ OUTPUT = ROOT / "work/visual-validation"
 RUNNER = ROOT / "external/ps2-native-recomp/build/native-wildarms5/ps2run.exe"
 ELF = ROOT / "external/ps2-native-recomp/games/wildarms5/disc/SLUS_216.15"
 DISC = Path(r"D:\Emulation\PS2\Wild Arms V\WildArmsV.iso")
+EVIDENCE_ROOT = Path(os.environ.get("WA5_VISUAL_CAPTURE_ROOT", str(DISC.parent / "visual-validation-evidence")))
 POWERSHELL = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
 
 
@@ -90,7 +93,12 @@ def write_summary(folder: Path, summary: dict) -> None:
     lines.extend([f"Source: `{summary['state']}`", f"Input: `{summary['input_plan']}`", ""])
     if summary.get("capture_manifest"):
         lines.extend([f"Paired frames: `{summary['capture_manifest']}`", ""])
-    lines.extend(["Evidence: `capture.log`, `check.log`, `timeline.csv` when available.", ""])
+    if summary.get("gs_anchors"):
+        lines.extend([f"Independent GS replays: `{summary['gs_anchors']}`", ""])
+    if summary.get("compaction"):
+        compact = summary["compaction"]
+        lines.extend([f"Lossless PNG evidence: {compact['bytes_before']:,} → {compact['bytes_after']:,} bytes.", ""])
+    lines.extend(["Evidence: `capture.log`, `check.log`, `timeline.csv`, and `review.html` when available.", ""])
     (folder / "summary.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -117,7 +125,10 @@ def write_review(folder: Path, manifest: Path) -> None:
         frame, row = frames[index], rows[index]
         links = []
         for key in ("present", "reference"):
-            relative = os.path.relpath(frame[key], folder).replace("\\", "/")
+            try:
+                relative = os.path.relpath(frame[key], folder).replace("\\", "/")
+            except ValueError:
+                relative = Path(frame[key]).resolve().as_uri()
             links.append(f"<img src='{html.escape(relative, quote=True)}' alt='{key} frame {frame['frame']}'>")
         parts.append(f"<section><h2>Presentation {index}, game frame {frame['frame']}</h2>"
                      f"<p>Temporal residual {row['temporal_residual_max']}; sampled spatial error "
@@ -158,6 +169,75 @@ def check_capture(item: dict, manifest: Path, folder: Path, summary: dict) -> No
     summary["verdict"] = "pass"
 
 
+def compare_gs_anchor(exact: dict, gs: dict) -> dict:
+    if (gs["scene_probe"] or gs["gs_scale"] != exact["gs_scale"] or
+        gs["runner_sha256"] != exact["runner_sha256"] or
+        gs["requested_resolution"] != exact["requested_resolution"] or
+        gs["aspect"] != exact["aspect"] or gs["axes"] != exact["axes"] or
+        gs["presses"] != exact["presses"]):
+        raise RuntimeError("independent GS replay settings differ from the Exact capture")
+    def pixel_digest(path: Path) -> str:
+        width, height, channels, pixels = png_pixels(path)
+        digest = hashlib.sha256()
+        digest.update(f"{width}x{height}x{channels}:".encode("ascii"))
+        digest.update(pixels)
+        return digest.hexdigest()
+
+    gs_frames = [entry["frame"] for entry in gs["captures"]]
+    references = [(entry["frame"], entry["index"], pixel_digest(Path(entry["reference"])))
+                  for entry in exact["captures"]
+                  if min(gs_frames) - 3 <= entry["frame"] <= max(gs_frames) + 3]
+    matches = []
+    for entry in gs["captures"]:
+        digest = pixel_digest(Path(entry["present"]))
+        nearby = [(abs(frame - entry["frame"]), index, frame) for frame, index, reference_digest in references
+                  if abs(frame - entry["frame"]) <= 3 and digest == reference_digest]
+        nearest = min(nearby) if nearby else None
+        matches.append({"gs_index": entry["index"], "gs_frame": entry["frame"],
+                        "exact_index": nearest[1] if nearest else None,
+                        "exact_frame": nearest[2] if nearest else None,
+                        "pixel_equal": nearest is not None})
+    if sum(match["pixel_equal"] for match in matches) < 4:
+        raise RuntimeError(f"independent GS replay matched only "
+                           f"{sum(match['pixel_equal'] for match in matches)}/{len(matches)} images")
+    return {"matches": matches, "matched": sum(match["pixel_equal"] for match in matches)}
+
+
+def verify_independent_gs(item: dict, exact_manifest: Path, folder: Path, plan: Path) -> None:
+    exact = json.loads(exact_manifest.read_text(encoding="utf-8-sig"))
+    entries = exact["captures"]
+    if len(entries) < 12:
+        raise RuntimeError("independent GS anchors require at least twelve Exact presentations")
+    result_file = folder / "gs-anchors.json"
+    report = {"exact_capture": str(exact_manifest), "anchors": []}
+    width, height = item["resolution"]
+    for number, index in enumerate((0, len(entries) // 2, len(entries) - 12), 1):
+        frame = max(item["source_frame"] + 1, entries[index]["frame"] - 1)
+        command = [POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                   str(ROOT / "tools/capture_native_present.ps1"), "-State", str(ROOT / item["state"]),
+                   "-CardSource", str(ROOT / item["card"]), "-Frame", str(frame),
+                   "-Width", str(width), "-Height", str(height), "-Aspect", item["aspect"],
+                   "-ConsecutiveFrames", "6", "-Scale", str(exact["gs_scale"]),
+                   "-OutputDirectory", str(EVIDENCE_ROOT),
+                   "-InputPlan", str(plan)]
+        log = folder / f"gs-anchor-{number}.log"
+        print(f"Checking independent GS anchor {number}/3 near game frame {frame}", flush=True)
+        with log.open("w", encoding="utf-8") as stream:
+            process = subprocess.run(command, cwd=ROOT, stdout=stream,
+                                     stderr=subprocess.STDOUT, check=False)
+        output = log.read_text(encoding="utf-8", errors="replace")
+        match = re.search(r"(?m)^Presentations captured: \d+ in (.+)\s*$", output)
+        if process.returncode or not match:
+            raise RuntimeError(f"independent GS anchor {number} capture failed; inspect {log}")
+        gs_manifest = Path(match.group(1).strip()) / "capture.json"
+        gs = json.loads(gs_manifest.read_text(encoding="utf-8-sig"))
+        anchor = compare_gs_anchor(exact, gs)
+        anchor.update({"requested_frame": frame, "gs_capture": str(gs_manifest)})
+        report["anchors"].append(anchor)
+        result_file.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"Independent GS anchors: {result_file}")
+
+
 def run_scenario(item: dict) -> int:
     name = item["id"]
     folder = OUTPUT / f"{datetime.now():%Y%m%d-%H%M%S}-{name}"
@@ -183,6 +263,7 @@ def run_scenario(item: dict) -> int:
                "-CardSource", str(ROOT / item["card"]), "-Frame", str(item["capture_frame"]),
                "-Width", str(width), "-Height", str(height), "-Aspect", item["aspect"],
                "-ConsecutiveFrames", str(item["presentations"]), "-SceneProbe", "-PairReference",
+               "-OutputDirectory", str(EVIDENCE_ROOT),
                "-InputPlan", str(plan)]
     summary["capture_command"] = command
     print(f"Capturing {name}: {item['presentations']} paired presentations", flush=True)
@@ -198,7 +279,17 @@ def run_scenario(item: dict) -> int:
             raise RuntimeError(f"capture manifest missing: {manifest}")
         summary["capture_manifest"] = str(manifest)
         check_capture(item, manifest, folder, summary)
+        verify_independent_gs(item, manifest, folder, plan)
+        summary["gs_anchors"] = str(folder / "gs-anchors.json")
+        with (folder / "compaction.log").open("w", encoding="utf-8") as log:
+            compact = subprocess.run([sys.executable, str(ROOT / "tools/compact_visual_capture.py"),
+                                      str(manifest)], cwd=ROOT, stdout=log,
+                                     stderr=subprocess.STDOUT, check=False)
+        if compact.returncode:
+            raise RuntimeError("capture compaction failed; inspect compaction.log")
+        summary["compaction"] = json.loads((manifest.parent / "compaction.json").read_text(encoding="utf-8"))
     except (OSError, RuntimeError, ValueError) as exc:
+        summary["verdict"] = "fail"
         summary["error"] = str(exc)
     if summary.get("capture_manifest"):
         try:
@@ -272,7 +363,7 @@ def run_performance(item: dict, repeats: int) -> int:
                                frame_p95_ms=report["frame_wall_ms"]["p95"],
                                frame_p99_ms=report["frame_wall_ms"]["p99"],
                                frames_over_budget_by_1ms=report["frames_over_budget_by_1ms"],
-                               cpu_core_pct=report["process_cpu_core_pct_median"],
+                               cpu_core_pct=report["process_cpu_core_pct_aggregate"],
                                gpu_device_pct=report["gpu_device_pct"],
                                gpu_timestamped_frames=report["gpu_timestamped_frames"],
                                worst_frames=report["worst_frames"][:3])
@@ -312,22 +403,96 @@ def run_performance(item: dict, repeats: int) -> int:
     return 0 if summary["verdict"] == "captured" else 1
 
 
+def suite_status(scenarios: dict[str, dict]) -> int:
+    """Report verified visual evidence separately from absent or failed fixtures."""
+    entries = []
+    runner_hash = sha256(RUNNER) if RUNNER.is_file() else None
+    for item in scenarios.values():
+        name = item["id"]
+        errors = preflight(item)
+        result = {"scenario": name, "kind": item["kind"],
+                  "verdict": "blocked by missing fixture" if errors else "not tested",
+                  "error": "; ".join(errors) if errors else None}
+        if errors:
+            entries.append(result)
+            continue
+        reports = sorted(OUTPUT.glob(f"*-{name}*/summary.json"), reverse=True)
+        for report_path in reports:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            manifest_path = Path(report.get("capture_manifest", ""))
+            if not manifest_path.is_file():
+                continue
+            capture = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+            capture_state_hash = capture.get("state_sha256") or sha256(Path(capture["state"]))
+            capture_card_hash = capture.get("card_source_sha256") or sha256(Path(capture["card_source"]))
+            if (capture_state_hash != item["state_sha256"] or
+                capture_card_hash != item["card_sha256"] or
+                capture.get("runner_sha256") != runner_hash or
+                capture.get("capture_count") != item["presentations"] or
+                capture.get("frame_requested") != item["capture_frame"]):
+                continue
+            result.update(verdict=report["verdict"], summary=str(report_path),
+                          capture=str(manifest_path), error=report.get("error"))
+            if report["verdict"] == "pass":
+                anchor_path = Path(report.get("gs_anchors", ""))
+                if not anchor_path.is_file():
+                    for candidate in sorted(OUTPUT.glob(f"*-{name}-gs-check/gs-anchors.json"),
+                                            reverse=True):
+                        anchor = json.loads(candidate.read_text(encoding="utf-8"))
+                        if Path(anchor["exact_capture"]).resolve() == manifest_path.resolve():
+                            anchor_path = candidate
+                            break
+                if anchor_path.is_file():
+                    anchor = json.loads(anchor_path.read_text(encoding="utf-8"))
+                    counts = [part["matched"] for part in anchor["anchors"]]
+                    if len(counts) == 3 and min(counts) >= 4:
+                        result["gs_anchors"] = str(anchor_path)
+                    else:
+                        result.update(verdict="fail", error=f"incomplete GS anchors: {counts}")
+                else:
+                    result.update(verdict="not tested", error="independent GS replay missing")
+            break
+        entries.append(result)
+    output = {"runner_sha256": runner_hash, "scenarios": entries}
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    (OUTPUT / "suite-status.json").write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
+    lines = ["# Visual validation coverage", "", f"Runner SHA-256: `{runner_hash}`", "",
+             "| Scenario | Type | Visual verdict | Evidence |", "|---|---|---|---|"]
+    for entry in entries:
+        evidence = f"`{entry.get('summary', '')}`" if entry.get("summary") else entry.get("error") or "—"
+        lines.append(f"| {entry['scenario']} | {entry['kind']} | {entry['verdict']} | {evidence} |")
+        if entry.get("error") and entry.get("summary"):
+            lines.append(f"\n{entry['scenario']}: {entry['error']}\n")
+    (OUTPUT / "suite-status.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Suite status: {OUTPUT / 'suite-status.md'}")
+    for entry in entries:
+        print(f"{entry['scenario']}: {entry['verdict']}")
+    return 0 if all(entry["verdict"] == "pass" for entry in entries) else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("preflight")
+    commands.add_parser("status")
     run = commands.add_parser("run")
     run.add_argument("scenario", help="catalog scenario ID")
     commands.add_parser("run-all")
+    commands.add_parser("run-missing", help="capture only scenarios without current-build evidence")
     analyze = commands.add_parser("analyze")
     analyze.add_argument("scenario", help="catalog scenario ID")
     analyze.add_argument("capture", type=Path, help="existing capture.json to recheck without replay")
+    verify = commands.add_parser("verify-gs")
+    verify.add_argument("scenario", help="catalog scenario ID")
+    verify.add_argument("capture", type=Path, help="existing Exact capture.json")
     performance = commands.add_parser("performance")
     performance.add_argument("scenario", help="catalog scenario ID")
     performance.add_argument("--repeats", type=int, default=3, help="paired Exact/GS runs, default 3")
     args = parser.parse_args()
     scenarios = catalog_scenarios(args.catalog)
+    if args.command == "status":
+        return suite_status(scenarios)
     if args.command == "preflight":
         failures = 0
         for item in scenarios.values():
@@ -348,10 +513,34 @@ def main() -> int:
         index.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print(f"Suite index: {index}")
         return 0 if all(result["exit_code"] == 0 for result in results) else 1
+    if args.command == "run-missing":
+        suite_status(scenarios)
+        status = json.loads((OUTPUT / "suite-status.json").read_text(encoding="utf-8"))
+        wanted = [entry["scenario"] for entry in status["scenarios"]
+                  if entry["verdict"] == "not tested"]
+        results = [{"scenario": name, "exit_code": run_scenario(scenarios[name])}
+                   for name in wanted]
+        index = OUTPUT / f"suite-missing-{datetime.now():%Y%m%d-%H%M%S}.json"
+        index.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        suite_status(scenarios)
+        print(f"Missing-run index: {index}")
+        return 0 if all(result["exit_code"] == 0 for result in results) else 1
     if args.scenario not in scenarios:
         parser.error(f"unknown scenario {args.scenario}; choose from {', '.join(scenarios)}")
     if args.command == "analyze":
         return analyze_scenario(scenarios[args.scenario], args.capture)
+    if args.command == "verify-gs":
+        item = scenarios[args.scenario]
+        errors = preflight(item)
+        if errors:
+            parser.error("; ".join(errors))
+        folder = OUTPUT / f"{datetime.now():%Y%m%d-%H%M%S}-{item['id']}-gs-check"
+        folder.mkdir(parents=True, exist_ok=False)
+        plan = folder / "input.json"
+        plan.write_text(json.dumps({"axes": item["axes"], "presses": item["presses"]}) + "\n",
+                        encoding="utf-8")
+        verify_independent_gs(item, args.capture.resolve(), folder, plan)
+        return 0
     if args.command == "performance":
         if not 1 <= args.repeats <= 5:
             parser.error("--repeats must be from 1 through 5")

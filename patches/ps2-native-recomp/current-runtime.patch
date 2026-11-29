@@ -692,7 +692,7 @@ index c64b9e6..dd99899 100644
      if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
          return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
-index 0ffb15f..883f277 100644
+index 0ffb15f..25dda18 100644
 --- a/runtime/src/gs/gpu/gpu.cpp
 +++ b/runtime/src/gs/gpu/gpu.cpp
 @@ -26,6 +26,15 @@
@@ -720,15 +720,16 @@ index 0ffb15f..883f277 100644
  namespace {
  
  enum Pipeline { kUpload, kCopyRead, kCopyWrite, kLoadClut, kDisplay, kRaster, kResolve, kSnapshot, kDecode, kPipelines };
-@@ -58,6 +69,7 @@ constexpr std::uint32_t kDecodePrims = 64;
+@@ -58,6 +69,8 @@ constexpr std::uint32_t kDecodePrims = 64;
  
  
  Mode g_mode = Mode::off;
 +bool g_wa5_text = false;
++bool g_wa5_game = false;
  bool g_live = false;  // PS2_GPU_HW=1 (experimental, off by default; see the top of hwdraw.cpp): the plain shapes go through the card path
  std::uint64_t g_dispatches[kPipelines] = {}, g_submits = 0;
  std::uint64_t g_mip_setups = 0, g_mip_shapes = 0, g_filter_setups = 0, g_filter_shapes = 0;  // the mipmaps line of stats(): setups and shapes that read levels above 0 / only pick the filter per pixel
-@@ -72,6 +84,122 @@ std::uint32_t g_surface_width = 0, g_surface_height = 0;
+@@ -72,6 +85,122 @@ std::uint32_t g_surface_width = 0, g_surface_height = 0;
  WGPURenderPipeline g_blit = nullptr;
  WGPUBindGroup g_blit_group = nullptr;
  WGPUBuffer g_blit_params = nullptr;
@@ -851,7 +852,7 @@ index 0ffb15f..883f277 100644
  // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
  // sit in a storage buffer like everything else here (no texture: the same code on every backend and in the browser build).
  struct Overlay {
-@@ -86,6 +214,7 @@ struct Overlay {
+@@ -86,6 +215,7 @@ struct Overlay {
  std::uint32_t g_field = 0, g_last_width = 0, g_last_height = 0;
  bool g_have_previous = false;
  std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
@@ -859,7 +860,7 @@ index 0ffb15f..883f277 100644
  std::uint32_t g_sharp_2d = 1;
  
  std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
-@@ -95,6 +224,8 @@ WGPUQuerySet g_queries = nullptr;
+@@ -95,6 +225,8 @@ WGPUQuerySet g_queries = nullptr;
  WGPUBuffer g_query_resolve = nullptr, g_query_read = nullptr;
  bool g_query_pending = false, g_query_ready = false;
  std::uint64_t g_measured_ns = 0, g_measured = 0, g_total_passes = 0;
@@ -868,7 +869,7 @@ index 0ffb15f..883f277 100644
  WGPUDevice g_device = nullptr;
  WGPUQueue g_queue = nullptr;
  WGPUBuffer g_vram = nullptr, g_tables = nullptr, g_params = nullptr, g_data = nullptr, g_clut = nullptr, g_scratch = nullptr, g_readback = nullptr, g_decoded = nullptr;
-@@ -263,11 +394,18 @@ struct Words {
+@@ -263,11 +395,18 @@ struct Words {
      const std::uint32_t &operator[](std::size_t i) const { return words[i]; }
  };
  
@@ -887,7 +888,7 @@ index 0ffb15f..883f277 100644
      std::uint32_t setup_serial = 0;  // the cache serial of the setup that is the last one of `setups`; 0: none (see draw)
      std::uint64_t key = ~0ull;
      int minx = 1 << 30, miny = 1 << 30, maxx = -1, maxy = -1;
-@@ -983,6 +1121,12 @@ void reset_batch() {
+@@ -983,6 +1122,12 @@ void reset_batch() {
      b.setups.clear();
      b.mips.clear();
      b.any_mip = false;
@@ -900,7 +901,7 @@ index 0ffb15f..883f277 100644
      b.setup_serial = 0;
      g_batch_reads.clear();
      b.key = ~0ull;
-@@ -1112,6 +1256,23 @@ void flush_batch() {
+@@ -1112,6 +1257,23 @@ void flush_batch() {
          g_why = kWhyFlush;
      }
      if (g_bench.capturing && hw::enabled()) hw::capture_batch(static_cast<std::uint32_t>(g_bench.subs.size()), static_cast<std::uint32_t>(g_commands.size()), b.prims.data(), prims, b.setups.data(), static_cast<std::uint32_t>(b.setups.size() / kSetupWords));
@@ -924,7 +925,7 @@ index 0ffb15f..883f277 100644
      g_commands.push_back({kRaster, std::min(tiles, 1024u), (tiles + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu});
      mark_rendered(pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy));
      if (b.zwrite) mark_rendered(pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy));
-@@ -1449,6 +1610,23 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1449,6 +1611,23 @@ void submit(WGPUTextureView present_view = nullptr) {
      }
      wgpuQueueWriteBuffer(g_queue, g_data, 0, g_arena.data(), g_arena.size() * 4);
      wgpuQueueWriteBuffer(g_queue, g_params, 0, g_param_records.data(), g_param_records.size() * kParamStride);
@@ -948,7 +949,7 @@ index 0ffb15f..883f277 100644
      if (g_query_ready) {
          const void *mapped = wgpuBufferGetConstMappedRange(g_query_read, 0, 16);
          if (mapped) {
-@@ -1457,6 +1635,11 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1457,6 +1636,11 @@ void submit(WGPUTextureView present_view = nullptr) {
              if (t[1] > t[0]) {
                  g_measured_ns += t[1] - t[0];
                  ++g_measured;
@@ -960,7 +961,7 @@ index 0ffb15f..883f277 100644
              }
          }
          wgpuBufferUnmap(g_query_read);
-@@ -1466,12 +1649,16 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1466,12 +1650,16 @@ void submit(WGPUTextureView present_view = nullptr) {
          && !card_work
          ;
      WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
@@ -978,7 +979,7 @@ index 0ffb15f..883f277 100644
      WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
      Pipeline current = kPipelines;
      bool current_mip = false;
-@@ -1485,6 +1672,72 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1485,6 +1673,72 @@ void submit(WGPUTextureView present_view = nullptr) {
          return mask;
      }();
      std::uint32_t command_index = 0;
@@ -1051,7 +1052,7 @@ index 0ffb15f..883f277 100644
      for (const Command &c : g_commands) {
          if (card_work && hw::live_before(command_index)) {  // the card's work that goes before this command (the order of the command stream)
              wgpuComputePassEncoderEnd(pass);
-@@ -1493,7 +1746,53 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1493,7 +1747,53 @@ void submit(WGPUTextureView present_view = nullptr) {
              pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
              current = kPipelines;
          }
@@ -1106,7 +1107,7 @@ index 0ffb15f..883f277 100644
          ++g_dispatches[c.pipeline];
          if (skip & (1u << c.pipeline)) continue;
          if (c.pipeline != current || c.mip != current_mip) {
-@@ -1504,15 +1803,138 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1504,15 +1804,140 @@ void submit(WGPUTextureView present_view = nullptr) {
          const std::uint32_t offset = c.param * kParamStride;
          wgpuComputePassEncoderSetBindGroup(pass, 0, g_group, 1, &offset);
          wgpuComputePassEncoderDispatchWorkgroups(pass, c.x, c.y, 1);
@@ -1151,6 +1152,7 @@ index 0ffb15f..883f277 100644
 +    if (present_view && g_scene_staged_ready && g_scene_drawn) promote_staged_scene();
 +    if (g_scene_geometry && g_scene_params) {
 +        const std::uint32_t snapshot_flags = g_scene_display_snapshot_flags |
++                                             (g_wa5_game ? 67108864u : 0u) |
 +                                             (g_scene_sample_count == 1 ? 16384u : 0u) |
 +                                             (os::env("PS2_SCENE_RAW") == "1" ? 4u : 0u) |
 +                                             (os::env("PS2_SCENE_BEFORE_EFFECT") == "1" ? 8u : 0u) |
@@ -1168,7 +1170,8 @@ index 0ffb15f..883f277 100644
 +                         g_scene_fullscreen_commands.size(), g_scene_effect_commands.size(), g_scene_hud_commands.size(), g_scene_vertices.size());
 +        wgpuQueueWriteBuffer(g_queue, g_scene_params, 12, &snapshot_flags, sizeof snapshot_flags);
 +        wgpuQueueWriteBuffer(g_queue, g_scene_params, 24, g_scene_display_dialogue_bounds, sizeof g_scene_display_dialogue_bounds);
-+        wgpuQueueWriteBuffer(g_queue, g_scene_params, 32, g_scene_display_tiled_effect_bounds, sizeof g_scene_display_tiled_effect_bounds);
++        wgpuQueueWriteBuffer(g_queue, g_scene_params, 32, g_scene_display_tiled_effect_bounds,
++                             sizeof g_scene_display_tiled_effect_bounds);
 +    }
      if (card_work) hw::live_encode(enc, ~0u);
 -    if (measure) {
@@ -1246,7 +1249,7 @@ index 0ffb15f..883f277 100644
          WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
          color.view = present_view;
          color.loadOp = WGPULoadOp_Clear;
-@@ -1523,12 +1945,18 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1523,12 +1948,18 @@ void submit(WGPUTextureView present_view = nullptr) {
          rd.colorAttachments = &color;
          WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
          const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
@@ -1266,7 +1269,7 @@ index 0ffb15f..883f277 100644
          if (g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
              // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
              const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
-@@ -1541,11 +1969,185 @@ void submit(WGPUTextureView present_view = nullptr) {
+@@ -1541,11 +1972,185 @@ void submit(WGPUTextureView present_view = nullptr) {
          wgpuRenderPassEncoderEnd(rp);
          wgpuRenderPassEncoderRelease(rp);
      }
@@ -1452,7 +1455,7 @@ index 0ffb15f..883f277 100644
      hw::memlog_tick(g_instance, g_queue, frame_count());  // PS2_GPU_HW_MEMLOG=<n>
      if (measure) {
          g_query_pending = true;
-@@ -2391,10 +2993,6 @@ void attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, const Vertex *c
+@@ -2391,10 +2996,6 @@ void attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, const Vertex *c
  
  Mode g_current_mode = Mode::off;
  
@@ -1463,7 +1466,7 @@ index 0ffb15f..883f277 100644
  // The full path of dxcompiler.dll when it and dxil.dll sit next to the program (scripts/fetch_dxc.sh, copied by CMake), else "".
  // PS2_DX12_COMPILER=fxc leaves DXC out, =dxc says so when it cannot be used; unset: DXC when the two files are there.
  static std::string find_dxc() {
-@@ -2492,9 +3090,21 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
+@@ -2492,9 +3093,21 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
      limits.maxBufferSize = supported.maxBufferSize;
      WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
      dd.requiredLimits = &limits;
@@ -1486,7 +1489,7 @@ index 0ffb15f..883f277 100644
      if (hw::enabled() && wgpuAdapterHasFeature(adapter, WGPUFeatureName_DualSourceBlending)) features[dd.requiredFeatureCount++] = WGPUFeatureName_DualSourceBlending;  // stored alpha in one draw; asked for only when the card path is on and the adapter offers it
      dd.requiredFeatures = features;
      dd.uncapturedErrorCallbackInfo.callback = on_error;
-@@ -2606,7 +3216,7 @@ bool init(Mode m) {
+@@ -2606,7 +3219,7 @@ bool init(Mode m) {
              g_bench.reps = std::clamp<unsigned long long>(reps, 1, 500);
          }
      }
@@ -1495,7 +1498,7 @@ index 0ffb15f..883f277 100644
      // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
      // default), 2 sharpest
      if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 2u);
-@@ -2693,8 +3303,13 @@ bool init(Mode m) {
+@@ -2693,8 +3306,14 @@ bool init(Mode m) {
      const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
      const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
      const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
@@ -1505,11 +1508,12 @@ index 0ffb15f..883f277 100644
 +    std::string game_dir = g_options.game_dir;
 +    std::transform(game_dir.begin(), game_dir.end(), game_dir.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 +    const bool wa5_glyph = game_dir.find("wildarms5") != std::string::npos && os::env("PS2_WA5_GLYPH") != "0";
++    g_wa5_game = game_dir.find("wildarms5") != std::string::npos;
 +    g_wa5_text = wa5_glyph;
      // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one
      auto make_pipeline = [=](int entry, bool mip) {
          WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
-@@ -2702,7 +3317,7 @@ bool init(Mode m) {
+@@ -2702,7 +3321,7 @@ bool init(Mode m) {
          cd.compute.module = module;
          cd.compute.entryPoint = view(kEntryPoints[entry]);
          // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
@@ -1518,7 +1522,7 @@ index 0ffb15f..883f277 100644
          std::size_t count = 0;
          const auto set = [&](bool declared, const char *key, double value) {
              if (!declared) return;
-@@ -2716,6 +3331,7 @@ bool init(Mode m) {
+@@ -2716,6 +3335,7 @@ bool init(Mode m) {
          set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
          set(has_sharp, "SHARP", static_cast<double>(sharp));
          set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
@@ -1526,7 +1530,7 @@ index 0ffb15f..883f277 100644
          cd.compute.constantCount = count;
          cd.compute.constants = constants;
          return wgpuDeviceCreateComputePipeline(g_device, &cd);
-@@ -3034,6 +3650,259 @@ void draw(const State &st, const Vertex *v, int count) {
+@@ -3034,6 +3654,265 @@ void draw(const State &st, const Vertex *v, int count) {
      rec[3] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
      const bool fresh_batch = b.prims.empty();
      b.prims.append(rec, kPrimWords);
@@ -1614,9 +1618,15 @@ index 0ffb15f..883f277 100644
 +    // offscreen target before the tiled copy. Track that source geometry in
 +    // full-size screen coordinates so the finished GS light can be retained
 +    // without replacing the whole high-resolution battle scene.
++    // A 16x16 world-map particle aliases the 3B00 texture base. Require the
++    // battle light's 256x256 source and blend state before retaining its GS
++    // half-size image; otherwise that particle brightens a broad field region.
 +    const bool offscreen_light = g_scene_geometry &&
 +        (c.frame & 0x1FFu) == 0x150u && texture_base == 0x3B00u &&
-+        ((c.tex0 >> 20) & 0x3Fu) == 0x13u;
++        ((c.tex0 >> 20) & 0x3Fu) == 0x13u &&
++        ((c.tex0 >> 26) & 0xFu) == 8u && ((c.tex0 >> 30) & 0xFu) == 8u &&
++        (static_cast<std::uint32_t>(c.alpha) & 0xFFu) == 0x48u &&
++        ((c.alpha >> 32) & 0xFFu) == 0x33u;
 +    const bool save_glow = g_scene_geometry && scene_triangle &&
 +        texture_base == 0x3AC0u && ((c.tex0 >> 20) & 0x3Fu) == 0x13u &&
 +        ((c.zbuf >> 32) & 1u) && (attr & 0x40u) &&
@@ -1786,7 +1796,7 @@ index 0ffb15f..883f277 100644
      exact_follow(rec, setup);
      if (g_live && b.route == 1) hw::live_shape(cache.look, setup, rec, fresh_batch);  // the card's checks start now
      b.minx = std::min(b.minx, minx);
-@@ -3319,7 +4188,7 @@ void configure_surface() {
+@@ -3319,7 +4198,7 @@ void configure_surface() {
      WGPUSurfaceConfiguration config = WGPU_SURFACE_CONFIGURATION_INIT;
      config.device = g_device;
      config.format = g_surface_format;
@@ -1795,7 +1805,7 @@ index 0ffb15f..883f277 100644
      config.width = std::max(g_surface_width, 1u);
      config.height = std::max(g_surface_height, 1u);
      config.presentMode = g_present_mode;
-@@ -3335,6 +4204,722 @@ void configure_surface() {
+@@ -3335,6 +4214,737 @@ void configure_surface() {
      wgpuSurfaceConfigure(g_surface, &config);
  }
  
@@ -1853,8 +1863,8 @@ index 0ffb15f..883f277 100644
 +    if (g_scene_staged_color) g_scene_staged_view = wgpuTextureCreateView(g_scene_staged_color, nullptr);
 +    if (g_scene_display_view && g_scene_display_depth_view && g_scene_staged_view &&
 +        g_scene_staged_depth_view && g_scene_composite_layout) {
-+        WGPUBindGroupEntry entries[7] = {};
-+        for (int i = 0; i < 7; ++i) {
++        WGPUBindGroupEntry entries[8] = {};
++        for (int i = 0; i < 8; ++i) {
 +            entries[i] = WGPU_BIND_GROUP_ENTRY_INIT;
 +            entries[i].binding = static_cast<std::uint32_t>(i);
 +        }
@@ -1865,9 +1875,10 @@ index 0ffb15f..883f277 100644
 +        entries[4].buffer = g_tables; entries[4].size = WGPU_WHOLE_SIZE;
 +        entries[5].buffer = g_scene_params; entries[5].size = 48;
 +        entries[6].textureView = g_scene_display_depth_view;
++        entries[7].buffer = g_vram; entries[7].size = WGPU_WHOLE_SIZE;
 +        WGPUBindGroupDescriptor desc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
 +        desc.layout = g_scene_composite_layout;
-+        desc.entryCount = 7;
++        desc.entryCount = 8;
 +        desc.entries = entries;
 +        g_scene_composite_group = wgpuDeviceCreateBindGroup(g_device, &desc);
 +        entries[0].textureView = g_scene_staged_view;
@@ -2250,6 +2261,7 @@ index 0ffb15f..883f277 100644
 +@group(0) @binding(4) var<storage, read> tables: array<u32>;
 +@group(0) @binding(5) var<uniform> params: Params;
 +@group(0) @binding(6) var scene_depth: texture_depth_2d;
++@group(0) @binding(7) var<storage, read> current_vram: array<u32>;
 +@vertex fn vs(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 +  let xy = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
 +  return vec4<f32>(xy[index], 0.0, 1.0);
@@ -2337,6 +2349,19 @@ index 0ffb15f..883f277 100644
 +      if ((params.snapshot_flags & 2u) != 0u && (params.snapshot_flags & (32u | 1024u | 2048u)) == 0u &&
 +          any(abs(rgb(final_vram[word]) - rgb(before_hud[word])) > vec3<f32>(8.0 / 255.0))) {
 +        return vec4<f32>(0.0);
++      }
++      // A loaded save point can already contain its bright halo in GS memory
++      // before any new halo draw establishes tracked bounds. Preserve only
++      // bright green/white light pixels that the exact field is missing.
++      let field_light_region = (x >= 32 && x < 480 && y >= 120 && y < 390) ||
++                               (x >= 160 && x < 352 && y >= 390 && y < 448);
++      if ((params.snapshot_flags & 67108864u) != 0u && field_light_region) {
++        let current_light = rgb(current_vram[word]);
++        if (current_light.g > 0.65 && current_light.g > scene_pixel.g + 0.06 &&
++            current_light.g >= current_light.r * 0.90 &&
++            current_light.g >= current_light.b * 0.90) {
++          return vec4<f32>(0.0);
++        }
 +      }
 +      if ((params.snapshot_flags & (8388608u | 2u)) == (8388608u | 2u)) {
 +        let gs_light = rgb(before_hud[word]);
@@ -2431,8 +2456,8 @@ index 0ffb15f..883f277 100644
 +    WGPUShaderModuleDescriptor composite_md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
 +    composite_md.nextInChain = &composite_source.chain;
 +    WGPUShaderModule composite_module = wgpuDeviceCreateShaderModule(g_device, &composite_md);
-+    WGPUBindGroupLayoutEntry composite_entries[7] = {};
-+    for (int i = 0; i < 7; ++i) {
++    WGPUBindGroupLayoutEntry composite_entries[8] = {};
++    for (int i = 0; i < 8; ++i) {
 +        composite_entries[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
 +        composite_entries[i].binding = static_cast<std::uint32_t>(i);
 +        composite_entries[i].visibility = WGPUShaderStage_Fragment;
@@ -2442,7 +2467,7 @@ index 0ffb15f..883f277 100644
 +        } else composite_entries[i].buffer.type = i == 5 ? WGPUBufferBindingType_Uniform : WGPUBufferBindingType_ReadOnlyStorage;
 +    }
 +    WGPUBindGroupLayoutDescriptor composite_ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-+    composite_ld.entryCount = 7;
++    composite_ld.entryCount = 8;
 +    composite_ld.entries = composite_entries;
 +    g_scene_composite_layout = wgpuDeviceCreateBindGroupLayout(g_device, &composite_ld);
 +    WGPUPipelineLayoutDescriptor composite_pd = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -2518,7 +2543,7 @@ index 0ffb15f..883f277 100644
  const char *present_mode_name(WGPUPresentMode mode) {
      switch (mode) {
      case WGPUPresentMode_Fifo: return "Fifo";
-@@ -3413,6 +4998,16 @@ bool attach_surface(const SurfaceTarget &target) {
+@@ -3413,6 +5023,16 @@ bool attach_surface(const SurfaceTarget &target) {
          std::fprintf(stderr, "[gpu] presenting with %s (the surface offers %s), frame latency %s\n", present_mode_name(g_present_mode), offers.c_str(),
                       g_frame_latency ? std::to_string(g_frame_latency).c_str() : "default");
      }
@@ -2535,7 +2560,7 @@ index 0ffb15f..883f277 100644
      wgpuSurfaceCapabilitiesFreeMembers(caps);
      g_surface_width = target.width;
      g_surface_height = target.height;
-@@ -3467,7 +5062,7 @@ bool attach_surface(const SurfaceTarget &target) {
+@@ -3467,7 +5087,7 @@ bool attach_surface(const SurfaceTarget &target) {
      bd.entries = be;
      g_blit_group = wgpuDeviceCreateBindGroup(g_device, &bd);
      wgpuBindGroupLayoutRelease(layout);
@@ -2544,7 +2569,7 @@ index 0ffb15f..883f277 100644
  }
  
  void resize_surface(std::uint32_t width, std::uint32_t height) {
-@@ -3475,6 +5070,7 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
+@@ -3475,6 +5095,7 @@ void resize_surface(std::uint32_t width, std::uint32_t height) {
      g_surface_width = width;
      g_surface_height = height;
      configure_surface();
@@ -2552,7 +2577,7 @@ index 0ffb15f..883f277 100644
  }
  
  bool has_surface() { return g_surface != nullptr; }
-@@ -3609,9 +5205,9 @@ bool present(const DisplaySource &src) {
+@@ -3609,9 +5230,9 @@ bool present(const DisplaySource &src) {
      const std::uint32_t param = display_params(src, current);
      push_display(src, current, param);
      const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
@@ -2564,7 +2589,7 @@ index 0ffb15f..883f277 100644
      wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
      ++g_field;
      g_have_previous = true;
-@@ -3633,17 +5229,74 @@ bool present(const DisplaySource &src) {
+@@ -3633,17 +5254,74 @@ bool present(const DisplaySource &src) {
      if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal) {
          if (st.texture) wgpuTextureRelease(st.texture);
          submit();  // the chip still gets the work; only the screen misses this picture
@@ -2639,7 +2664,7 @@ index 0ffb15f..883f277 100644
  #endif
      ps2::hitch::enter_present_stage(nullptr);
      if (log.on) log.lap(log.present);
-@@ -3789,9 +5442,9 @@ bool present_again() {
+@@ -3789,9 +5467,9 @@ bool present_again() {
      // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
      // window's size and the picture look of now
      const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);

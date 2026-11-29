@@ -224,8 +224,11 @@ def diagnose(folder: Path, start: int, warmup: int, target: int, exit_code: int 
         "frames_over_budget": sum(v > budget for v in walls),
         "frames_over_budget_by_1ms": sum(v > budget + 1.0 for v in walls),
         "frames_over_2x_budget": sum(v > budget * 2 for v in walls),
-        "process_cpu_core_pct_median": round(percentile(
-            [100 * number(r, "cpu_ms") / number(r, "wall_ms") for r in frames if number(r, "wall_ms")], 50), 1),
+        # Windows process CPU time advances in coarse ticks; the median of
+        # individual 16 ms frames can be zero while the process is busy.
+        "process_cpu_core_pct_aggregate": round(
+            100 * sum(number(r, "cpu_ms") for r in frames) / sum(walls), 1) if walls else 0,
+        "process_cpu_time_ms": round(sum(number(r, "cpu_ms") for r in frames), 2),
         "gpu_device_pct": {"samples": len(gpu_pct), "median": round(percentile(gpu_pct, 50), 1),
                            "p95": round(percentile(gpu_pct, 95), 1), "max": max(gpu_pct, default=0)},
         "gpu_usage_scope": "whole GPU device, sampled once per second after warmup; other processes can contribute",
@@ -250,7 +253,7 @@ def diagnose(folder: Path, start: int, warmup: int, target: int, exit_code: int 
              f"Observed emulated-frame cadence: {report['observed_emulated_fps']:.1f} frames/s over the measured window.",
              f"Frame wall time: median {report['frame_wall_ms']['median']:.2f}, p95 {report['frame_wall_ms']['p95']:.2f}, p99 {report['frame_wall_ms']['p99']:.2f}, max {report['frame_wall_ms']['max']:.2f} ms.",
              f"Over budget: {report['frames_over_budget']}/{len(frames)}; over by more than 1 ms: {report['frames_over_budget_by_1ms']}/{len(frames)}; over 2x: {report['frames_over_2x_budget']}/{len(frames)}.",
-             f"Process CPU: median {report['process_cpu_core_pct_median']:.1f}% of one core (all process threads combined).",
+             f"Process CPU: {report['process_cpu_core_pct_aggregate']:.1f}% of one core over the measured interval (all process threads combined).",
              f"GPU device: median {report['gpu_device_pct']['median']:.0f}%, p95 {report['gpu_device_pct']['p95']:.0f}%, max {report['gpu_device_pct']['max']:.0f}% ({len(gpu_pct)} one-second samples).",
              f"GPU command-buffer timestamps: {len(gpu_frames)} samples across {len(measured_gpu_frames)} measured frames; median sampled total {report['gpu_submit_sample_ms']['median']:.3f} ms per sampled frame (p95 {report['gpu_submit_sample_ms']['p95']:.3f}).",
              f"GPU command timestamps: {gpu_profile_status}.",
@@ -275,7 +278,7 @@ def write_timeline(folder: Path, frames: list[dict], pictures: dict[int, dict], 
     gpu_index = 0
     gpu_pct = None
     columns = ("frame", "wall_ms", "emu_active_est_ms", "wait_window_ms", "wait_sound_ms",
-               "process_cpu_ms", "process_cpu_core_pct", "shapes", "interpreted", "picture_gap_ms", "gif_ms", "other_ms",
+               "process_cpu_ms", "process_cpu_core_pct", "process_cpu_core_pct_250ms", "shapes", "interpreted", "picture_gap_ms", "gif_ms", "other_ms",
                "flush_ms", "acquire_ms", "submit_ms", "present_ms", "window_poll_ms",
                "gpu_submit_sample_ms",
                "gpu_device_pct_sample", "picture_frame")
@@ -296,11 +299,17 @@ def write_timeline(folder: Path, frames: list[dict], pictures: dict[int, dict], 
                          "process_cpu_core_pct": 100 * number(frame_row, "cpu_ms") / wall if wall else 0,
                          "shapes": number(frame_row, "shapes"),
                          "interpreted": number(frame_row, "interpreted"),
-                         **{key: number(pic, key) for key in columns[9:16]},
+                         **{key: number(pic, key) for key in columns[10:17]},
                          "window_poll_ms": poll_by_frame.get(frame, 0.0),
                          "gpu_submit_sample_ms": gpu_by_frame.get(frame),
                          "gpu_device_pct_sample": gpu_pct,
                          "picture_frame": int(pic["frame"]) if pic else None})
+    # Smooth only the display lane. Preserve raw per-frame CPU ticks in CSV.
+    for i, row in enumerate(timeline):
+        nearby = timeline[max(0, i - 7):min(len(timeline), i + 8)]
+        wall_total = sum(r["wall_ms"] for r in nearby)
+        row["process_cpu_core_pct_250ms"] = round(
+            100 * sum(r["process_cpu_ms"] for r in nearby) / wall_total, 2) if wall_total else 0
     with (folder / "timeline.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
@@ -326,7 +335,7 @@ def write_timeline(folder: Path, frames: list[dict], pictures: dict[int, dict], 
              f'<text x="82" y="43" class="muted">frames {timeline[0]["frame"]}–{timeline[-1]["frame"]}; GPU load sampled once per second</text>']
     for top, label, cap in ((62, "Emulation wall ms", max_ms), (204, "Render picture stages ms", max_ms),
                             (345, "GPU command buffer ms (sampled)", max_ms), (485, "GPU device %", 100),
-                            (625, "Process CPU % of one core", 200)):
+                            (625, "Process CPU % of one core (250 ms average)", 200)):
         parts += [f'<line x1="{plot_left}" y1="{top + lane_h}" x2="{plot_left + plot_width}" y2="{top + lane_h}" stroke="#52616b"/>',
                   f'<text x="82" y="{top - 8}">{html.escape(label)}</text>',
                   f'<text x="5" y="{top + 9}" class="muted">{cap:.0f}</text>']
@@ -356,7 +365,7 @@ def write_timeline(folder: Path, frames: list[dict], pictures: dict[int, dict], 
               (f'<polyline points="' + " ".join(
                   f"{plot_left + (gpu_start + i) * scale:.1f},{485 + lane_h - r['gpu_device_pct_sample'] / 100 * lane_h:.1f}"
                   for i, r in enumerate(gpu_measured)) + '" fill="none" stroke="#b794ee" stroke-width="1.7"/>') if gpu_measured else "",
-              poly("process_cpu_core_pct", 625, 200, "#73d5c7"),
+              poly("process_cpu_core_pct_250ms", 625, 200, "#73d5c7"),
               '<text x="625" y="194" class="muted">purple active estimate  ·  blue window wait  ·  gold sound wait  ·  red wall</text>',
               '<text x="560" y="336" class="muted">green GIF  ·  gray other  ·  violet flush  ·  orange acquire  ·  blue submit  ·  red present  ·  yellow poll</text>',
               '<text x="740" y="476" class="muted">teal timestamped GPU command buffer samples</text>',

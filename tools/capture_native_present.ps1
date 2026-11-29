@@ -12,6 +12,7 @@ param(
     [string[]]$Press = @(),
     [string[]]$Axis = @(),
     [string]$InputPlan = '',
+    [string]$OutputDirectory = 'work/native-present',
     [long]$SaveStateAt = 0,
     [string]$NativeReplay = '',
     [switch]$SceneProbe,
@@ -56,7 +57,14 @@ if ($RenderDoc -and -not (Test-Path -LiteralPath $renderdocCommand -PathType Lea
 }
 
 $runName = '{0}-{1}-{2}x{3}-{4}' -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $Aspect.Replace(':', 'x'), $Width, $Height, ([guid]::NewGuid().ToString('N').Substring(0, 6))
-$runDir = Join-Path $project "work\native-present\$runName"
+$outputRoot = if ($OutputDirectory -eq 'work/native-present' -and $env:WA5_VISUAL_CAPTURE_ROOT) {
+    $env:WA5_VISUAL_CAPTURE_ROOT
+} elseif ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
+    $OutputDirectory
+} else {
+    Join-Path $project $OutputDirectory
+}
+$runDir = Join-Path $outputRoot $runName
 New-Item -ItemType Directory -Force -Path $runDir | Out-Null
 Write-Output "Capture run folder: $runDir"
 $card = Join-Path $runDir 'card.ps2'
