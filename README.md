@@ -15,7 +15,7 @@ An experimental Windows native build of **Wild ARMs 5** (North American PS2 rele
 | Performance diagnosis | An opt-in workflow records at least five seconds of gameplay, frame times, CPU/GPU use, and per-frame rendering costs. Battles target 60 FPS today; higher targets, including 120 FPS, are future work. |
 | Automated visual checks | Scripted field and battle replays, paired GS/native screenshots, text/HUD frame checks, and a 36-sequence renderer regression suite across 720p, 1080p, and 4K. These checks cover recorded scenarios, not the entire game. |
 
-The next priorities are broader area and battle coverage, reducing performance dips, eliminating remaining rendering differences, and making the build and test workflow usable without this developer's local setup.
+The [next two implementation phases](IMPLEMENTATION_PLAN.md) cover broader visual and performance validation at 60 FPS, then a full playthrough, portable setup, platform checks, and a separately validated optional 120 FPS mode.
 
 ## What is in this repository
 
@@ -23,7 +23,7 @@ The next priorities are broader area and battle coverage, reducing performance d
 - `patches/ps2-native-recomp/current-runtime.patch`: the complete current runtime delta against upstream commit `b1af7232b3200b12fbb8135ba583364c992f0aa5`.
 - `patches/ps2-native-recomp/additions/`: two new runtime files not present in upstream. The RenderDoc API header retains its MIT notice.
 - `patches/ps2-native-recomp/0001-*.patch` through `0011-*.patch`: earlier focused investigation patches. **Do not apply these on top of `current-runtime.patch`**; their changes are already represented in the current snapshot.
-- `Play *.cmd`: developer launch shortcuts. Several scripts still contain local paths and are not yet portable installers.
+- `Play Wild ARMs 5.bat`: the single developer launcher for renderer, aspect, display, scale, start state, and save-card choices.
 
 The upstream runtime source is cloned into the ignored `external/` directory. The patch is the versioned record of this project's runtime changes; generated builds and extracted game files stay local.
 
@@ -38,6 +38,12 @@ On Windows, with Git and PowerShell installed, run from the repository root:
 This checks out the pinned public upstream commit under `external/ps2-native-recomp`, applies `current-runtime.patch`, and copies the two additional source files. It refuses to overwrite an existing checkout. To verify against a different checkout location, pass `-Target`.
 
 The native game build still requires the user's own PS2 disc image and the upstream toolchain and translation steps described in [ps2-native-recomp's documentation](https://github.com/exoteric33/ps2-native-recomp#readme). Local captures and saved states used by the diagnostic scripts are not distributed here, so the visual suites need user-supplied test states before they can run elsewhere.
+
+## Launching the developer build
+
+Edit the settings at the top of [Play Wild ARMs 5.bat](Play%20Wild%20ARMs%205.bat), then double-click it. The defaults resume the newest F5/F9 state using the experimental exact-resolution scene, 16:9 borderless output, automatic GS backing scale, and the portable save archive. Set `RENDERER=GS` for the integer-scaled comparison renderer. Borderless uses the current desktop resolution; `WINDOW_WIDTH` and `WINDOW_HEIGHT` apply to Windowed and Fullscreen. `START_MODE` chooses Title, Latest, or a specific Report; `CARD_MODE` chooses Archive, the state's Matching card, a Persistent raw card, or a specified Source card.
+
+Run `"Play Wild ARMs 5.bat" --dry-run` from Command Prompt to preview the selected state and native command without starting the game. Performance telemetry remains opt-in through the diagnostic tools; the ordinary launcher does not enable it. The launcher still relies on a local build and a configured disc path, so it is not yet a portable installer.
 
 ## Game data
 
