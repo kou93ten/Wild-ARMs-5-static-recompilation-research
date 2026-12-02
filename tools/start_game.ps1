@@ -60,13 +60,20 @@ if ($DryRun) { $options.DryRun = $true }
 
 $oldScene = [Environment]::GetEnvironmentVariable('PS2_SCENE_GEOMETRY', 'Process')
 $oldGrid = [Environment]::GetEnvironmentVariable('PS2_SCENE_GRID_SCALE', 'Process')
+$oldPortraitCache = [Environment]::GetEnvironmentVariable('PS2_PORTRAIT_CACHE', 'Process')
+$localPortraitCache = Join-Path (Split-Path -Parent $PSScriptRoot) 'work\portraits\cache\portraits.bin'
 try {
     $env:PS2_SCENE_GEOMETRY = if ($Renderer -eq 'Exact') { '1' } else { '0' }
     $env:PS2_SCENE_GRID_SCALE = if ($Renderer -eq 'Exact') { [string]$SceneGridScale } else { '0' }
+    if (-not $oldPortraitCache -and (Test-Path -LiteralPath $localPortraitCache -PathType Leaf)) {
+        $env:PS2_PORTRAIT_CACHE = $localPortraitCache
+    }
     Write-Output "Renderer: $Renderer; start: $StartMode; card: $CardMode"
+    if ($env:PS2_PORTRAIT_CACHE) { Write-Output "Portrait cache: $env:PS2_PORTRAIT_CACHE" }
     & $player @options
     if (-not $DryRun) { exit $LASTEXITCODE }
 } finally {
     [Environment]::SetEnvironmentVariable('PS2_SCENE_GEOMETRY', $oldScene, 'Process')
     [Environment]::SetEnvironmentVariable('PS2_SCENE_GRID_SCALE', $oldGrid, 'Process')
+    [Environment]::SetEnvironmentVariable('PS2_PORTRAIT_CACHE', $oldPortraitCache, 'Process')
 }

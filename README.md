@@ -11,7 +11,7 @@ An experimental Windows native build of **Wild ARMs 5** (North American PS2 rele
 | Native execution | The pinned recompiler/runtime plus the project patch runs the tested scenes. Scripted input, save-state capture, and ordinary memory-card saves support repeatable debugging. |
 | Rendering | An exact-resolution native scene path is compared frame by frame with the GS renderer. Selected effects still need bounded GS preservation where native composition cannot yet reproduce them. Field camera motion, battle lighting, and the Sol Niger model's additive material pass have regression coverage. |
 | Display and input | Window, borderless, and fullscreen modes; aspect choices including widescreen; keyboard/controller mappings; and output-dependent render scale are implemented in the development build. |
-| Text and HUD | Original game glyphs, outlines, compass art, Force Level display, and controller pictograms are sampled at the presentation scale. This improves enlargement without substituting a different font. |
+| Text and HUD | Original game glyphs, outlines, compass art, Force Level display, and controller pictograms are sampled at the presentation scale. Portraits found in local saves can be restored from their original textures and drawn at their existing size. |
 | Performance diagnosis | An opt-in workflow records at least five seconds of gameplay, frame times, CPU/GPU use, and per-frame rendering costs. Battles target 60 FPS today; higher targets, including 120 FPS, are future work. |
 | Automated visual checks | Scripted field and battle replays, paired GS/native screenshots, text/HUD frame checks, and a 36-sequence renderer regression suite across 720p, 1080p, and 4K. These checks cover recorded scenarios, not the entire game. |
 
@@ -56,6 +56,8 @@ The `celestial-peak-pause-tiles` scenario replays the pause menu for five second
 The `celestial-peak-status-glyphs` scenario checks another seam source: menu glyphs uploaded into 16×16 or 32×32 allocations whose draw UVs extend past the allocation. It also verifies that the translucent menu panel keeps Exact scene pixels behind its shade. The `capo-bronco-equipment-hires` and `black-box-items-hires` scenarios exercise related menu text at 1920×1080.
 
 The `celestial-peak-sky-dialogue` scenario replays a bright outdoor sky behind dialogue. It checks that save-point glow retention does not turn the sky into a rectangular GS patch and that the dialogue panel remains intact.
+
+The [portrait upscaling workflow](docs/PORTRAIT_UPSCALING.md) extracts menu and dialogue art from local save-state replays, restores the original textures, and builds a local cache used by both renderers. Generated artwork stays out of Git.
 
 Run `python tools/visual_validation.py performance area07-save-orb --repeats 3` for paired Exact/GS CPU, GPU, and frame-time diagnosis from the same catalog input. The performance command measures at least five seconds after warmup in each renderer and links the per-frame timelines and likely causes in its report. The visual capture itself is not an FPS benchmark.
 
